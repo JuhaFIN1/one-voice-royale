@@ -347,7 +347,7 @@ EDGE_VOICES = {
     "Arabic": "ar-SA-ZariyahNeural",
 }
 
-APP_VERSION = "1.3.111"
+APP_VERSION = "1.3.112"
 GITHUB_REPO = "JuhaFIN1/one-voice-royale"
 
 # =========================
@@ -515,6 +515,7 @@ def _windows_disabled_audio_names() -> set:
     (1=aktiivinen, 2=disabloitu, 4=ei läsnä, 8=irti). Properties-avaimesta
     luetaan laitteen näyttönimet vertailua varten."""
     names = set()
+    active_names = set()
     if sys.platform != "win32":
         return names
     try:
@@ -542,19 +543,27 @@ def _windows_disabled_audio_names() -> set:
             try:
                 dk = winreg.OpenKey(hk, guid)
                 state, _ = winreg.QueryValueEx(dk, "DeviceState")
-                if state == 1:  # DEVICE_STATE_ACTIVE — ei suodateta
-                    continue
+                # DeviceState voi kantaa ylimääräisiä lippubittejä korkeissa biteissä
+                # (havaittu esim. VB-Audio/Realtek/NVIDIA-ajureilla: 268435457 = 0x10000001).
+                # Todellinen DEVICE_STATE-arvo on vain alin tavu (1=ACTIVE,2=DISABLED,
+                # 4=NOTPRESENT,8=UNPLUGGED) — pelkkä == 1 jätti aktiiviset laitteet
+                # tunnistamatta ja suodatti ne virheellisesti pois kaikista laitelistoista.
+                is_active = (state & 0xF) == 1
                 pk = winreg.OpenKey(dk, "Properties")
                 for prop in _NAME_PROPS:
                     try:
                         val, _ = winreg.QueryValueEx(pk, prop)
                         if isinstance(val, str) and val.strip():
-                            names.add(val.strip().lower())
+                            (active_names if is_active else names).add(val.strip().lower())
                     except OSError:
                         pass
             except OSError:
                 pass
-    return names
+    # Sama laitenimi voi esiintyä useaan kertaan rekisterissä — USB-laitteen
+    # irrottaminen/kytkeminen jättää vanhan GUID:n "ei läsnä" -tilaan mutta uusi
+    # GUID sama nimellä on aktiivinen. Jos edes yksi aktiivinen löytyy, nimeä ei
+    # saa suodattaa pois — muuten oikea, kytketty laite katoaa listoista pysyvästi.
+    return names - active_names
 
 
 def _matches_disabled_name(device_name: str, disabled_names: set) -> bool:
