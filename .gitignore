@@ -52,3 +52,8 @@ installer_output/
 certs/
 *.pfx
 .env
+
+# BluexDev app-level auth secrets (baked into the build, never in git)
+bluexdev_secrets.py
+bluexdev_secure.bin
+bluexdev_auth.json

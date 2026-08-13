@@ -51,6 +51,7 @@ import hashlib
 import io
 import json
 import math
+import queue
 import threading
 import time
 import traceback
@@ -70,6 +71,11 @@ import soco
 import sounddevice as sd
 from dotenv import load_dotenv
 from openai import OpenAI
+
+from bluexdev_agent import BluexDevAgent
+from bluexdev_config import BLUEXDEV_APP_SLUG, BLUEXDEV_BASE_URL, resolve_app_credentials
+from bluexdev_license import ensure_access
+from bluexdev_sso import SsoLoginFlow, clear_session, load_session, save_session
 
 # macOS 26+ (Tahoe): Qt's static initializer (QLoggingRegistry) calls
 # CFBundleGetMainBundle() which returns NULL before NSApplication is set up,
@@ -251,6 +257,30 @@ ELEVEN_API_KEY = os.getenv("ELEVEN_API_KEY", "")
 VOICE_ID = os.getenv("VOICE_ID", "")
 HISTORY_FILE = os.path.join(BASE_PATH, "speech_history.json")
 
+# BluexDev (auth.selaa.fi) — SSO / trial / license / heartbeat integration
+BLUEXDEV_AUTH_FILE = os.path.join(BASE_PATH, "bluexdev_auth.json")
+BLUEXDEV_SECURE_FILE = os.path.join(BASE_PATH, "bluexdev_secure.bin")
+BLUEXDEV_API_KEY, BLUEXDEV_APP_SECRET = resolve_app_credentials(BLUEXDEV_SECURE_FILE)
+_bluex_agent: BluexDevAgent | None = (
+    BluexDevAgent(BLUEXDEV_API_KEY, base_url=BLUEXDEV_BASE_URL) if BLUEXDEV_API_KEY else None
+)
+# Separate short-timeout instance for the crash hook — the process is dying,
+# a critical log call must not hold it open for the default 15s.
+_bluex_agent_fast: BluexDevAgent | None = (
+    BluexDevAgent(BLUEXDEV_API_KEY, base_url=BLUEXDEV_BASE_URL, timeout=3) if BLUEXDEV_API_KEY else None
+)
+
+
+def _bluex_excepthook(exc_type, exc_value, exc_tb):
+    if _bluex_agent_fast is not None and not issubclass(exc_type, KeyboardInterrupt):
+        try:
+            _bluex_agent_fast.log("critical", "".join(
+                traceback.format_exception(exc_type, exc_value, exc_tb)
+            ), {"app_version": APP_VERSION})
+        except Exception:
+            pass
+    sys.__excepthook__(exc_type, exc_value, exc_tb)
+
 DEFAULT_TTS_BACKEND = "Edge TTS (free)"
 
 client: OpenAI | None = OpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
@@ -347,7 +377,7 @@ EDGE_VOICES = {
     "Arabic": "ar-SA-ZariyahNeural",
 }
 
-APP_VERSION = "1.3.112"
+APP_VERSION = "1.3.113"
 GITHUB_REPO = "JuhaFIN1/one-voice-royale"
 
 # =========================
@@ -4892,6 +4922,93 @@ class TitleBar(QWidget):
             self._toggle_max()
 
 
+class BluexAccountDialog(QDialog):
+    """BluexDev (auth.selaa.fi) login / trial / license status.
+
+    Thin view only — all network calls happen on background threads owned by
+    the parent App and land back via its queue-drain QTimer; this dialog
+    just reflects whatever state the parent hands it and forwards button
+    clicks to the parent's action methods.
+    """
+
+    def __init__(self, parent_app: "App"):
+        super().__init__(parent_app)
+        self._app = parent_app
+        self.setWindowTitle("BluexDev-tili")
+        self.setMinimumWidth(380)
+        self.setStyleSheet(T(
+            "QDialog { background: @BG_DEEP; color: @TEXT; }"
+            "QLabel { background: transparent; color: @TEXT; }"
+        ))
+        self._layout = QVBoxLayout(self)
+        self._status_label = QLabel("")
+        self._status_label.setWordWrap(True)
+        self._layout.addWidget(self._status_label)
+
+        self._login_btn = QPushButton("Kirjaudu sisaan")
+        self._login_btn.clicked.connect(lambda: self._app._bluex_start_login(self))
+        self._layout.addWidget(self._login_btn)
+
+        self._retry_btn = QPushButton("Tarkista uudelleen")
+        self._retry_btn.clicked.connect(lambda: self._app._bluex_recheck_access(self))
+        self._layout.addWidget(self._retry_btn)
+
+        self._logout_btn = QPushButton("Kirjaudu ulos")
+        self._logout_btn.clicked.connect(lambda: self._app._bluex_logout(self))
+        self._layout.addWidget(self._logout_btn)
+
+        self.refresh()
+
+    def refresh(self):
+        app = self._app
+        session = app._bluex_session
+        access = app._bluex_access
+
+        if app._bluex_checking:
+            self._status_label.setText("Tarkistetaan tilaa palvelimelta...")
+            self._login_btn.setVisible(not session)
+            self._retry_btn.setVisible(False)
+            self._logout_btn.setVisible(bool(session))
+            return
+
+        if not session:
+            self._status_label.setText(
+                "Et ole kirjautunut sisaan. Aanitys ja puhesynteesi vaativat "
+                "voimassa olevan kokeilujakson tai lisenssin."
+            )
+            self._login_btn.setVisible(True)
+            self._retry_btn.setVisible(False)
+            self._logout_btn.setVisible(False)
+            return
+
+        user = session.get("user", {})
+        email = user.get("email", "?")
+        self._login_btn.setVisible(False)
+        self._retry_btn.setVisible(True)
+        self._logout_btn.setVisible(True)
+
+        if access is None:
+            self._status_label.setText(f"Kirjautunut: {email}\nTilaa ei viela tarkistettu.")
+        elif access.status == "licensed":
+            self._status_label.setText(f"Kirjautunut: {email}\nLisenssi: Licensed")
+        elif access.status == "trial":
+            days = access.days_remaining
+            self._status_label.setText(f"Kirjautunut: {email}\nKokeilujaksoa jaljella: {days} paivaa")
+        elif access.status == "expired":
+            self._status_label.setText(
+                f"Kirjautunut: {email}\nKokeilujakso on paattynyt. "
+                "Ota yhteytta lisenssin hankkimiseksi."
+            )
+        elif access.status == "none":
+            self._status_label.setText(f"Kirjautunut: {email}\nEi aktiivista kokeilujaksoa tai lisenssia.")
+        else:
+            self._status_label.setText(
+                f"Kirjautunut: {email}\nTilaa ei saatu tarkistettua palvelimelta "
+                f"({access.error or 'tuntematon virhe'}). Aanitys ja puhesynteesi ovat lukittuina "
+                "kunnes tarkistus onnistuu."
+            )
+
+
 # APPLICATION
 # =========================
 class App(QWidget):
@@ -5341,6 +5458,7 @@ class App(QWidget):
             "QMenu::separator { height: 1px; background: @BORDER; margin: 4px 0; }"
         ))
         file_menu.addAction("⚙  Settings", lambda: open_settings_dialog(self))
+        file_menu.addAction("🔑  BluexDev-tili", self._show_bluex_dialog)
         file_menu.addSeparator()
         file_menu.addAction("ℹ  About One Voice Royale", self._show_app_info)
         file_menu.addSeparator()
@@ -5485,6 +5603,31 @@ class App(QWidget):
         QTimer.singleShot(3000, self._check_voicemeeter_running)
         self._stream_deck.start(self)
         QTimer.singleShot(600, self._autostart_voice_fx)
+
+        # ============ BluexDev (auth.selaa.fi) SSO / trial / license ============
+        self._bluex_session: dict | None = load_session(BLUEXDEV_AUTH_FILE)
+        self._bluex_access = None  # AccessStatus | None
+        self._bluex_checking = False
+        self._bluex_locked = True  # fail-closed default until a passing check lands
+        self._bluex_login_flow: SsoLoginFlow | None = None
+        self._bluex_dialog: "BluexAccountDialog | None" = None
+        self._bluex_flags: dict = {}
+        self._bluex_queue: queue.Queue = queue.Queue()
+        self._bluex_sso_queue: queue.Queue = queue.Queue()
+        self._bluex_timer = QTimer(self)
+        self._bluex_timer.timeout.connect(self._drain_bluex_queue)
+        self._bluex_timer.start(200)
+
+        self._bluex_heartbeat_timer = QTimer(self)
+        self._bluex_heartbeat_timer.timeout.connect(self._bluex_send_heartbeat)
+        self._bluex_heartbeat_timer.start(60000)
+        QTimer.singleShot(2000, self._bluex_send_heartbeat)
+        QTimer.singleShot(2500, self._bluex_check_version)
+        QTimer.singleShot(3000, self._bluex_fetch_flags)
+        if self._bluex_session:
+            QTimer.singleShot(1000, self._bluex_verify_access_bg)
+        else:
+            self._bluex_locked = True
 
     # ============ Card builders ============
 
@@ -7884,6 +8027,8 @@ class App(QWidget):
             traceback.print_exc()
 
     def on_speak(self):
+        if not self._bluex_require_access():
+            return
         text = self.textbox.toPlainText().strip()
         if not text:
             self.append_status("Please enter text to speak.")
@@ -7894,8 +8039,10 @@ class App(QWidget):
     def on_record_toggle(self):
         if self.is_recording:
             self._stop_recording()
-        else:
-            self._start_recording()
+            return
+        if not self._bluex_require_access():
+            return
+        self._start_recording()
 
     def _start_recording(self):
         input_device_index = self.get_selected_input_device()
@@ -8548,6 +8695,180 @@ class App(QWidget):
 
     # ============ Stream Deck ============
 
+    # ============ BluexDev (auth.selaa.fi): SSO / trial / license / heartbeat ============
+
+    def _drain_bluex_queue(self):
+        while True:
+            try:
+                kind, payload = self._bluex_queue.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "access_status":
+                self._on_bluex_access_result(payload)
+            elif kind == "version_check":
+                self._on_bluex_version_result(payload)
+            elif kind == "changelog":
+                self._on_bluex_changelog_result(payload)
+            elif kind == "flags":
+                self._bluex_flags = payload
+        while True:
+            try:
+                result = self._bluex_sso_queue.get_nowait()
+            except queue.Empty:
+                break
+            self._on_bluex_sso_result(result)
+
+    def _bluex_send_heartbeat(self):
+        if _bluex_agent is None:
+            return
+        def _worker():
+            try:
+                _bluex_agent.heartbeat(APP_VERSION)
+            except Exception:
+                pass
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _bluex_check_version(self):
+        if _bluex_agent is None:
+            return
+        q = self._bluex_queue
+        def _worker():
+            try:
+                data = _bluex_agent.check_version(APP_VERSION)
+            except Exception:
+                data = None
+            q.put(("version_check", data))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_bluex_version_result(self, data):
+        if not data:
+            return
+        if data.get("update_available"):
+            latest = data.get("latest", "?")
+            self.append_status(f"Uusi versio saatavilla: {latest} (nykyinen {APP_VERSION})")
+            if data.get("is_required"):
+                from PyQt6.QtWidgets import QMessageBox
+                QMessageBox.warning(
+                    self, "Pakollinen paivitys",
+                    f"One Voice Royale {latest} on saatavilla ja paivitys on pakollinen.\n"
+                    "Hae uusin asennuspaketti GitHub Releases -sivulta."
+                )
+            # Only bother fetching the changelog when there's actually something new to show
+            self._bluex_fetch_changelog()
+
+    def _bluex_fetch_changelog(self):
+        if _bluex_agent is None:
+            return
+        q = self._bluex_queue
+        def _worker():
+            try:
+                entries = _bluex_agent.get_changelog(5)
+            except Exception:
+                entries = []
+            q.put(("changelog", entries))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_bluex_changelog_result(self, entries):
+        if not entries or self.settings.get("_bluex_seen_changelog_version") == APP_VERSION:
+            return
+        lines = []
+        for e in entries[:5]:
+            title = e.get("title") or e.get("version") or ""
+            desc = e.get("description") or e.get("body") or ""
+            lines.append(f"- {title}: {desc}" if desc else f"- {title}")
+        if lines:
+            from PyQt6.QtWidgets import QMessageBox
+            QMessageBox.information(self, "Mita uutta", "\n".join(lines))
+        self.settings["_bluex_seen_changelog_version"] = APP_VERSION
+        save_settings(self.settings)
+
+    def _bluex_fetch_flags(self):
+        if _bluex_agent is None:
+            return
+        q = self._bluex_queue
+        def _worker():
+            try:
+                flags = _bluex_agent.get_flags()
+            except Exception:
+                flags = {}
+            q.put(("flags", flags))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _bluex_verify_access_bg(self):
+        session = self._bluex_session
+        if not session or not session.get("access_token"):
+            self._bluex_locked = True
+            return
+        self._bluex_checking = True
+        q = self._bluex_queue
+        token = session["access_token"]
+        def _worker():
+            status = ensure_access(token, BLUEXDEV_BASE_URL, BLUEXDEV_APP_SLUG)
+            q.put(("access_status", status))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_bluex_access_result(self, status):
+        self._bluex_checking = False
+        self._bluex_access = status
+        self._bluex_locked = not status.allowed
+        if self._bluex_dialog is not None:
+            self._bluex_dialog.refresh()
+        if not status.allowed and status.status == "error":
+            self.append_status(f"BluexDev-tilan tarkistus epaonnistui: {status.error}")
+
+    def _show_bluex_dialog(self):
+        if self._bluex_dialog is None:
+            self._bluex_dialog = BluexAccountDialog(self)
+        self._bluex_dialog.refresh()
+        self._bluex_dialog.show()
+        self._bluex_dialog.raise_()
+        self._bluex_dialog.activateWindow()
+
+    def _bluex_start_login(self, dialog: "BluexAccountDialog"):
+        if not BLUEXDEV_APP_SECRET or not BLUEXDEV_API_KEY:
+            self.append_status("BluexDev-kirjautuminen ei ole kaytettavissa (puuttuvat tunnukset).")
+            return
+        if self._bluex_login_flow is not None:
+            return  # already in progress
+        self._bluex_login_flow = SsoLoginFlow(
+            BLUEXDEV_API_KEY, BLUEXDEV_APP_SECRET, BLUEXDEV_BASE_URL, BLUEXDEV_APP_SLUG)
+        self._bluex_login_flow.login(self._bluex_sso_queue)
+        self.append_status("Avataan selain kirjautumista varten...")
+
+    def _on_bluex_sso_result(self, result):
+        kind, payload = result
+        self._bluex_login_flow = None
+        if kind == "ok":
+            self._bluex_session = payload
+            save_session(BLUEXDEV_AUTH_FILE, payload)
+            self.append_status(f"Kirjauduttu sisaan: {payload.get('user', {}).get('email', '?')}")
+            self._bluex_verify_access_bg()
+        else:
+            self.append_status(f"Kirjautuminen epaonnistui: {payload}")
+        if self._bluex_dialog is not None:
+            self._bluex_dialog.refresh()
+
+    def _bluex_recheck_access(self, dialog: "BluexAccountDialog"):
+        self._bluex_verify_access_bg()
+        dialog.refresh()
+
+    def _bluex_logout(self, dialog: "BluexAccountDialog"):
+        self._bluex_session = None
+        self._bluex_access = None
+        self._bluex_locked = True
+        clear_session(BLUEXDEV_AUTH_FILE)
+        self.append_status("Kirjauduttu ulos BluexDev-tililta.")
+        dialog.refresh()
+
+    def _bluex_require_access(self) -> bool:
+        """True if recording/TTS may proceed; otherwise opens the account
+        dialog and returns False. Fail-closed: locked by default until a
+        server check has actually passed this session."""
+        if not self._bluex_locked:
+            return True
+        self._show_bluex_dialog()
+        return False
+
     def _drain_sd_action_queue(self):
         import queue as _q
         while True:
@@ -8750,6 +9071,13 @@ class App(QWidget):
             pass
         try:
             self._stream_deck.stop()
+        except Exception:
+            pass
+        try:
+            self._bluex_timer.stop()
+            self._bluex_heartbeat_timer.stop()
+            if self._bluex_login_flow is not None:
+                self._bluex_login_flow.cancel()
         except Exception:
             pass
         try:
@@ -13501,6 +13829,7 @@ class SetupWizard(QDialog):
 
 
 if __name__ == "__main__":
+    sys.excepthook = _bluex_excepthook
     # On Windows, OleInitialize must be called before QApplication so that
     # RegisterDragDrop works correctly in frozen EXE builds.
     if sys.platform == "win32":
