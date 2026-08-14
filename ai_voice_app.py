@@ -75,6 +75,7 @@ from openai import OpenAI
 from bluexdev_agent import BluexDevAgent
 from bluexdev_config import BLUEXDEV_APP_SLUG, BLUEXDEV_BASE_URL, resolve_app_credentials
 from bluexdev_license import ensure_access
+from bluexdev_pieces import ack_piece, get_pieces
 from bluexdev_sso import SsoLoginFlow, clear_session, load_session, save_session
 
 # macOS 26+ (Tahoe): Qt's static initializer (QLoggingRegistry) calls
@@ -377,7 +378,7 @@ EDGE_VOICES = {
     "Arabic": "ar-SA-ZariyahNeural",
 }
 
-APP_VERSION = "1.3.113"
+APP_VERSION = "1.3.114"
 GITHUB_REPO = "JuhaFIN1/one-voice-royale"
 
 # =========================
@@ -416,6 +417,7 @@ DEFAULT_SETTINGS = {
     "voice_fx_monitor_device": None,
     "voice_fx_hear_myself": False,
     "voice_fx_enabled": False,
+    "bluexdev_license_key": "",
     "start_with_windows": False,
     "start_minimized": False,
 }
@@ -4957,12 +4959,36 @@ class BluexAccountDialog(QDialog):
         self._logout_btn.clicked.connect(lambda: self._app._bluex_logout(self))
         self._layout.addWidget(self._logout_btn)
 
+        # Vaihtoehtoinen pääsypolku SSO:n rinnalla — riippumaton kirjautumisesta.
+        self._license_label = QLabel("Tai syota lisenssiavain:")
+        self._layout.addWidget(self._license_label)
+        _key_row = QHBoxLayout()
+        self._license_input = QLineEdit()
+        self._license_input.setPlaceholderText("XXXX-XXXX-XXXX-XXXX")
+        _key_row.addWidget(self._license_input)
+        self._license_btn = QPushButton("Kayta avainta")
+        self._license_btn.clicked.connect(
+            lambda: self._app._bluex_verify_license_key(self._license_input.text()))
+        _key_row.addWidget(self._license_btn)
+        self._layout.addLayout(_key_row)
+        self._license_status_label = QLabel("")
+        self._license_status_label.setWordWrap(True)
+        self._layout.addWidget(self._license_status_label)
+
         self.refresh()
 
     def refresh(self):
         app = self._app
         session = app._bluex_session
         access = app._bluex_access
+        lic = app._bluex_license_status
+
+        if lic is None:
+            self._license_status_label.setText("")
+        elif lic.get("valid"):
+            self._license_status_label.setText(f"Lisenssiavain kelpaa (taso: {lic.get('tier', '?')}).")
+        else:
+            self._license_status_label.setText(f"Lisenssiavain hylatty: {lic.get('reason', '?')}")
 
         if app._bluex_checking:
             self._status_label.setText("Tarkistetaan tilaa palvelimelta...")
@@ -5609,9 +5635,11 @@ class App(QWidget):
         self._bluex_access = None  # AccessStatus | None
         self._bluex_checking = False
         self._bluex_locked = True  # fail-closed default until a passing check lands
+        self._bluex_license_status: dict | None = None  # last agent.verify_license() result
         self._bluex_login_flow: SsoLoginFlow | None = None
         self._bluex_dialog: "BluexAccountDialog | None" = None
         self._bluex_flags: dict = {}
+        self._bluex_config: dict = {}
         self._bluex_queue: queue.Queue = queue.Queue()
         self._bluex_sso_queue: queue.Queue = queue.Queue()
         self._bluex_timer = QTimer(self)
@@ -5624,10 +5652,15 @@ class App(QWidget):
         QTimer.singleShot(2000, self._bluex_send_heartbeat)
         QTimer.singleShot(2500, self._bluex_check_version)
         QTimer.singleShot(3000, self._bluex_fetch_flags)
+        QTimer.singleShot(3500, self._bluex_fetch_config)
+        QTimer.singleShot(4000, self._bluex_fetch_notifications)
+        QTimer.singleShot(4500, self._bluex_fetch_platform_announcements)
+        QTimer.singleShot(5000, self._bluex_sync_pieces)
         if self._bluex_session:
             QTimer.singleShot(1000, self._bluex_verify_access_bg)
-        else:
-            self._bluex_locked = True
+        _saved_license_key = self.settings.get("bluexdev_license_key", "")
+        if _saved_license_key:
+            QTimer.singleShot(800, lambda: self._bluex_verify_license_key(_saved_license_key))
 
     # ============ Card builders ============
 
@@ -8711,6 +8744,18 @@ class App(QWidget):
                 self._on_bluex_changelog_result(payload)
             elif kind == "flags":
                 self._bluex_flags = payload
+            elif kind == "config":
+                self._bluex_config = payload
+            elif kind == "notifications":
+                self._on_bluex_notifications_result(payload)
+            elif kind == "platform_announcements":
+                self._on_bluex_platform_announcements_result(payload)
+            elif kind == "commands":
+                self._on_bluex_commands_result(payload)
+            elif kind == "piece_sync":
+                self._on_bluex_piece_sync_result(payload)
+            elif kind == "license_key":
+                self._on_bluex_license_key_result(payload)
         while True:
             try:
                 result = self._bluex_sso_queue.get_nowait()
@@ -8723,9 +8768,11 @@ class App(QWidget):
             return
         def _worker():
             try:
-                _bluex_agent.heartbeat(APP_VERSION)
+                resp = _bluex_agent.heartbeat(APP_VERSION)
             except Exception:
-                pass
+                return
+            if resp.get("pending_commands"):
+                self._bluex_fetch_commands()
         threading.Thread(target=_worker, daemon=True).start()
 
     def _bluex_check_version(self):
@@ -8794,10 +8841,157 @@ class App(QWidget):
             q.put(("flags", flags))
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _bluex_fetch_config(self):
+        if _bluex_agent is None:
+            return
+        q = self._bluex_queue
+        def _worker():
+            try:
+                config = _bluex_agent.get_config()
+            except Exception:
+                config = {}
+            q.put(("config", config))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _bluex_fetch_notifications(self):
+        if _bluex_agent is None:
+            return
+        q = self._bluex_queue
+        def _worker():
+            try:
+                entries = _bluex_agent.get_notifications()
+            except Exception:
+                entries = []
+            q.put(("notifications", entries))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_bluex_notifications_result(self, entries):
+        seen = set(self.settings.get("_bluex_seen_notification_ids", []))
+        new_entries = [e for e in entries if e.get("id") is not None and e["id"] not in seen]
+        if not new_entries:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+        lines = [f"- {e.get('title', '')}: {e.get('message', '')}" for e in new_entries]
+        QMessageBox.information(self, "Ilmoitus", "\n".join(lines))
+        seen.update(e["id"] for e in new_entries)
+        # Cap at the 200 most recent ids so this never grows unbounded across years of use.
+        self.settings["_bluex_seen_notification_ids"] = list(seen)[-200:]
+        save_settings(self.settings)
+
+    def _bluex_fetch_platform_announcements(self):
+        if _bluex_agent is None:
+            return
+        q = self._bluex_queue
+        def _worker():
+            try:
+                entries = _bluex_agent.get_platform_announcements(5)
+            except Exception:
+                entries = []
+            q.put(("platform_announcements", entries))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_bluex_platform_announcements_result(self, entries):
+        seen = set(self.settings.get("_bluex_seen_announcement_ids", []))
+        new_entries = [e for e in entries if e.get("id") is not None and e["id"] not in seen]
+        if not new_entries:
+            return
+        self.append_status(f"BluexDEV-tiedote: {new_entries[0].get('title', '')}")
+        seen.update(e["id"] for e in new_entries)
+        self.settings["_bluex_seen_announcement_ids"] = list(seen)[-200:]
+        save_settings(self.settings)
+
+    # ── #7 Etäkomennot — vain pieni turvallinen whitelist, ei koskaan mielivaltaista
+    # suoritusta (sama periaate jota auth.selaa.fi:n oma WebhookController noudattaa
+    # deploy-webhookeille: pull-malli, tunnettu komentojoukko, ei shell-exec pyynnöstä). ──
+
+    _BLUEX_COMMAND_HANDLERS = ("check_for_update", "reload_flags", "show_message")
+
+    def _bluex_fetch_commands(self):
+        if _bluex_agent is None:
+            return
+        q = self._bluex_queue
+        def _worker():
+            try:
+                commands = _bluex_agent.get_commands()
+            except Exception:
+                commands = []
+            q.put(("commands", commands))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_bluex_commands_result(self, commands):
+        for cmd in commands:
+            cmd_id = cmd.get("id")
+            name = cmd.get("command", "")
+            params = cmd.get("params")
+            if isinstance(params, str):
+                try:
+                    params = json.loads(params) if params else {}
+                except Exception:
+                    params = {}
+            params = params or {}
+            try:
+                if name == "check_for_update":
+                    self._bluex_check_version()
+                    result = "version check triggered"
+                elif name == "reload_flags":
+                    self._bluex_fetch_flags()
+                    result = "flags refresh triggered"
+                elif name == "show_message":
+                    self.append_status(str(params.get("text", "")))
+                    result = "shown"
+                else:
+                    self._bluex_complete_command(cmd_id, "failure", "", f"unsupported command: {name}")
+                    continue
+                self._bluex_complete_command(cmd_id, "success", result, "")
+            except Exception as e:
+                self._bluex_complete_command(cmd_id, "failure", "", str(e))
+
+    def _bluex_complete_command(self, cmd_id, status, result, error):
+        if _bluex_agent is None or cmd_id is None:
+            return
+        def _worker():
+            try:
+                _bluex_agent.complete_command(int(cmd_id), status, result, error)
+            except Exception:
+                pass
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _bluex_sync_pieces(self):
+        """One-off startup check for the 'bluexdev-agent-sdk' piece (this app's
+        own vendored copy of bluexdev_agent.py). Purely bookkeeping for the
+        developer's cross-project rollout tracking — nothing in this app
+        depends on the result."""
+        if not BLUEXDEV_API_KEY:
+            return
+        q = self._bluex_queue
+        def _worker():
+            try:
+                pieces = get_pieces(BLUEXDEV_API_KEY, BLUEXDEV_BASE_URL)
+            except Exception:
+                pieces = []
+            piece = next((p for p in pieces if p.get("piece_slug") == "bluexdev-agent-sdk"), None)
+            if piece and piece.get("is_stale"):
+                try:
+                    # Server has no current_version/content_hash for this piece yet
+                    # (unversioned bootstrap) — mark it synced against our own app
+                    # version rather than comparing to a value that doesn't exist.
+                    ack_piece(BLUEXDEV_API_KEY, "bluexdev-agent-sdk",
+                              new_version=APP_VERSION, base_url=BLUEXDEV_BASE_URL)
+                    q.put(("piece_sync", "acked"))
+                except Exception as e:
+                    q.put(("piece_sync", f"ack failed: {e}"))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_bluex_piece_sync_result(self, result):
+        if result == "acked":
+            self.append_status("BluexDEV-agentti (bluexdev-agent-sdk) kuitattu synkkaan.")
+        else:
+            self.append_status(f"BluexDEV piece-sync: {result}")
+
     def _bluex_verify_access_bg(self):
         session = self._bluex_session
         if not session or not session.get("access_token"):
-            self._bluex_locked = True
+            self._bluex_recompute_lock()
             return
         self._bluex_checking = True
         q = self._bluex_queue
@@ -8810,11 +9004,42 @@ class App(QWidget):
     def _on_bluex_access_result(self, status):
         self._bluex_checking = False
         self._bluex_access = status
-        self._bluex_locked = not status.allowed
+        self._bluex_recompute_lock()
         if self._bluex_dialog is not None:
             self._bluex_dialog.refresh()
         if not status.allowed and status.status == "error":
             self.append_status(f"BluexDev-tilan tarkistus epaonnistui: {status.error}")
+
+    def _bluex_verify_license_key(self, key: str):
+        key = key.strip()
+        if not key or _bluex_agent is None:
+            return
+        q = self._bluex_queue
+        def _worker():
+            try:
+                result = _bluex_agent.verify_license(key)
+            except Exception as e:
+                result = {"valid": False, "reason": str(e)}
+            q.put(("license_key", (key, result)))
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_bluex_license_key_result(self, payload):
+        key, result = payload
+        self._bluex_license_status = result
+        if result.get("valid"):
+            self.settings["bluexdev_license_key"] = key
+            save_settings(self.settings)
+            self.append_status(f"Lisenssiavain hyvaksytty (taso: {result.get('tier', '?')}).")
+        else:
+            self.append_status(f"Lisenssiavain hylatty: {result.get('reason', 'tuntematon virhe')}")
+        self._bluex_recompute_lock()
+        if self._bluex_dialog is not None:
+            self._bluex_dialog.refresh()
+
+    def _bluex_recompute_lock(self):
+        license_ok = bool(self._bluex_license_status and self._bluex_license_status.get("valid"))
+        session_ok = bool(self._bluex_access and self._bluex_access.allowed)
+        self._bluex_locked = not (license_ok or session_ok)
 
     def _show_bluex_dialog(self):
         if self._bluex_dialog is None:
@@ -8855,8 +9080,8 @@ class App(QWidget):
     def _bluex_logout(self, dialog: "BluexAccountDialog"):
         self._bluex_session = None
         self._bluex_access = None
-        self._bluex_locked = True
         clear_session(BLUEXDEV_AUTH_FILE)
+        self._bluex_recompute_lock()  # a saved license key can still keep access unlocked
         self.append_status("Kirjauduttu ulos BluexDev-tililta.")
         dialog.refresh()
 
