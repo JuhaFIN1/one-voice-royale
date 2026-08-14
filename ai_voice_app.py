@@ -272,14 +272,35 @@ _bluex_agent_fast: BluexDevAgent | None = (
 )
 
 
+def _bluex_send_telegram_critical(message: str) -> None:
+    """Fire-and-forget notification to the developer's own Telegram bot —
+    auth.selaa.fi is only the config bridge (bot_token/chat_id), it never
+    sees or relays the actual message. No UI, no incoming messages."""
+    if _bluex_agent_fast is None:
+        return
+    try:
+        config = _bluex_agent_fast.get_config()
+        token = config.get("telegram_bot_token")
+        chat_id = config.get("telegram_developer_chat_id")
+        if not token or not chat_id:
+            return
+        requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat_id, "text": message[:4000]},
+            timeout=3,
+        )
+    except Exception:
+        pass
+
+
 def _bluex_excepthook(exc_type, exc_value, exc_tb):
     if _bluex_agent_fast is not None and not issubclass(exc_type, KeyboardInterrupt):
+        tb_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
         try:
-            _bluex_agent_fast.log("critical", "".join(
-                traceback.format_exception(exc_type, exc_value, exc_tb)
-            ), {"app_version": APP_VERSION})
+            _bluex_agent_fast.log("critical", tb_text, {"app_version": APP_VERSION})
         except Exception:
             pass
+        _bluex_send_telegram_critical(f"One Voice Royale {APP_VERSION} — kriittinen virhe:\n{tb_text}")
     sys.__excepthook__(exc_type, exc_value, exc_tb)
 
 DEFAULT_TTS_BACKEND = "Edge TTS (free)"
@@ -378,7 +399,7 @@ EDGE_VOICES = {
     "Arabic": "ar-SA-ZariyahNeural",
 }
 
-APP_VERSION = "1.3.114"
+APP_VERSION = "1.3.115"
 GITHUB_REPO = "JuhaFIN1/one-voice-royale"
 
 # =========================
