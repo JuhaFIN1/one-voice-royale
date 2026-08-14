@@ -35,6 +35,17 @@ jobs:
           pip install faster-whisper || true
         shell: pwsh
 
+      - name: Write bluexdev_secrets.py
+        env:
+          BLUEXDEV_API_KEY: ${{ secrets.BLUEXDEV_API_KEY }}
+          BLUEXDEV_APP_SECRET: ${{ secrets.BLUEXDEV_APP_SECRET }}
+        run: |
+          @"
+          BLUEXDEV_API_KEY = "$env:BLUEXDEV_API_KEY"
+          BLUEXDEV_APP_SECRET = "$env:BLUEXDEV_APP_SECRET"
+          "@ | Set-Content -Path bluexdev_secrets.py -Encoding utf8
+        shell: pwsh
+
       - name: Build with PyInstaller
         run: |
           python -m PyInstaller `
@@ -152,6 +163,16 @@ jobs:
               img.resize((s,s),Image.LANCZOS).save(f'iconimage.iconset/{n}.png')
           "
           iconutil -c icns iconimage.iconset -o iconimage.icns
+
+      - name: Write bluexdev_secrets.py
+        env:
+          BLUEXDEV_API_KEY: ${{ secrets.BLUEXDEV_API_KEY }}
+          BLUEXDEV_APP_SECRET: ${{ secrets.BLUEXDEV_APP_SECRET }}
+        run: |
+          cat > bluexdev_secrets.py << EOF
+          BLUEXDEV_API_KEY = "$BLUEXDEV_API_KEY"
+          BLUEXDEV_APP_SECRET = "$BLUEXDEV_APP_SECRET"
+          EOF
 
       - name: Build with PyInstaller
         run: |
@@ -277,6 +298,16 @@ jobs:
               img.resize((s,s),Image.LANCZOS).save(f'iconimage.iconset/{n}.png')
           "
           iconutil -c icns iconimage.iconset -o iconimage.icns
+
+      - name: Write bluexdev_secrets.py
+        env:
+          BLUEXDEV_API_KEY: ${{ secrets.BLUEXDEV_API_KEY }}
+          BLUEXDEV_APP_SECRET: ${{ secrets.BLUEXDEV_APP_SECRET }}
+        run: |
+          cat > bluexdev_secrets.py << EOF
+          BLUEXDEV_API_KEY = "$BLUEXDEV_API_KEY"
+          BLUEXDEV_APP_SECRET = "$BLUEXDEV_APP_SECRET"
+          EOF
 
       - name: Build with PyInstaller (x86_64)
         run: |
