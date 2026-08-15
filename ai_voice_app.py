@@ -399,7 +399,7 @@ EDGE_VOICES = {
     "Arabic": "ar-SA-ZariyahNeural",
 }
 
-APP_VERSION = "1.3.116"
+APP_VERSION = "1.3.117"
 GITHUB_REPO = "JuhaFIN1/one-voice-royale"
 
 # =========================
@@ -2267,6 +2267,30 @@ def _repoint_orphaned_media_refs(settings: dict, history_data: dict) -> int:
                     fixed += 1
 
     return fixed
+
+
+def _strip_stray_sonos_speakers(settings: dict) -> int:
+    """One-time cleanup for a fixed bug: picking a speaker in the Sonos-klipit tab used
+    to persist a "sonos_speakers" key onto the shared main-soundboard slot dict, which
+    made every normal press of that grid button silently also re-push audio to that
+    Sonos speaker forever. The field is no longer written or read by playback — this
+    just removes leftover keys from settings saved before the fix. Cheap, safe to call
+    on every app start. Mutates settings in place. Returns number of keys removed."""
+    removed = 0
+
+    def _walk(slots: list):
+        nonlocal removed
+        for slot in slots:
+            if "sonos_speakers" in slot:
+                del slot["sonos_speakers"]
+                removed += 1
+            if slot.get("folder_slots"):
+                _walk(slot["folder_slots"])
+
+    for page in settings.get("soundboard_pages", []):
+        _walk(page.get("slots", []))
+
+    return removed
 
 
 def _sb_import_image(src_path: str, page_index: int, slot_index: int) -> tuple[str, int, int]:
@@ -5623,6 +5647,16 @@ class App(QWidget):
             QTimer.singleShot(0, lambda n=_orphans_fixed: self.append_status(
                 f"Korjattiin {n} äänitiedostoviittausta (.wav -> .mp3)"))
 
+        # Self-heal: remove leftover "sonos_speakers" keys from soundboard slots saved
+        # before the fix for the bug where a Sonos-klipit speaker pick permanently made
+        # the main grid button also push audio to that speaker (see
+        # _strip_stray_sonos_speakers docstring).
+        _sonos_keys_removed = _strip_stray_sonos_speakers(self.settings)
+        if _sonos_keys_removed:
+            save_settings(self.settings)
+            QTimer.singleShot(0, lambda n=_sonos_keys_removed: self.append_status(
+                f"Korjattiin {n} soundboard-nappia, jotka soittivat vahingossa Sonosiin"))
+
         self.refresh_history_views()
 
         self.populate_output_devices()
@@ -6797,9 +6831,11 @@ class App(QWidget):
         vbox.addWidget(lbl)
 
         def _play_and_close(uid: str, slider: "_QSlider2"):
-            # Remember the pick so the next click of this icon defaults to the same speaker.
-            slot["sonos_speakers"] = [uid]
-            save_settings(self.settings)
+            # NOTE: deliberately NOT persisted onto the slot dict — that dict is shared
+            # with the main soundboard grid button, and a saved "sonos_speakers" key
+            # there used to make every normal press of that button also re-push audio
+            # to this speaker (see _play_soundboard_slot). Sonos-klipit playback here
+            # is fire-and-forget, scoped to this dialog only.
             self._push_soundboard_file_to_sonos([uid], slot.get("file", ""), temp_volume=slider.value())
             dlg.accept()
 
@@ -8452,16 +8488,6 @@ class App(QWidget):
                     return
             self.append_status(f"Soundboard: sivu '{link_name}' ei löydy")
             return
-
-        # ── Sonos path (independent of HA/local below — runs in parallel with
-        #    whichever of those also fire, so a slot can target all three at once) ──
-        sonos_uids = data.get("sonos_speakers", [])
-        if sonos_uids:
-            sonos_path = data.get("file", "")
-            if sonos_path and os.path.exists(sonos_path):
-                self._push_soundboard_file_to_sonos(sonos_uids, sonos_path)
-            else:
-                self.append_status(f"Sonos Soundboard p{page_index+1} slot {slot_index+1}: ei ääntä (oikeaklikkaa)")
 
         # ── HA Media Player path ──────────────────────────────────────────
         ha_entity_ids = data.get("ha_players", [])
