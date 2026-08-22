@@ -399,7 +399,7 @@ EDGE_VOICES = {
     "Arabic": "ar-SA-ZariyahNeural",
 }
 
-APP_VERSION = "1.3.117"
+APP_VERSION = "1.3.118"
 GITHUB_REPO = "JuhaFIN1/one-voice-royale"
 
 # =========================
@@ -5517,6 +5517,15 @@ class App(QWidget):
         self._sb_stop_event: threading.Event = threading.Event()
         self._play_stop_event: threading.Event = threading.Event()  # stops TTS/speak/favorites
 
+        # Autostartissa RodeCaster (tms. USB-laite) voi olla vielä pois päältä, jolloin
+        # tallennettua laitetta ei löydy PortAudion listalta ja sovellus jää käyttämään
+        # jotain muuta fallback-laitetta. Tämä ajastin yrittää palata tallennettuun
+        # laitteeseen 60s välein, mutta VAIN kun jokin tallennettu laite puuttuu —
+        # kun kaikki on kunnossa, ajastin ei ole edes käynnissä.
+        self._input_device_missing = False
+        self._output_devices_missing = False
+        self._device_reconnect_timer = None  # QTimer, käynnissä vain kun laite puuttuu
+
         # Stream Deck HTTP server (for official Elgato plugin)
         self._stream_deck = StreamDeckHttpServer(self.append_status)
 
@@ -7726,6 +7735,7 @@ class App(QWidget):
         # tallennetun laitteen valitsematta TAI valita väärän laitteen jolla nyt
         # sattuu olemaan sama numero. Nimi on ainoa pysyvä tunniste istuntojen yli.
         saved_names = set(self.history_data.get("selected_output_device_names", []) or [])
+        _present_output_names = {name for _, name in devices}
 
         # Prioritize routing-capable devices (VoiceMeeter, virtual, Rodecaster, etc.)
         routing_devices = [
@@ -7798,6 +7808,37 @@ class App(QWidget):
         if hasattr(self, "_fx_output_status_lbl"):
             self._refresh_fx_output_status()
 
+        self._output_devices_missing = bool(saved_names - _present_output_names)
+        self._update_device_reconnect_watch()
+
+    def _update_device_reconnect_watch(self):
+        """Käynnistää/pysäyttää 60s-ajastimen, joka yrittää palata tallennettuun
+        laitteeseen (esim. RodeCaster) jos se ei ollut päällä sovelluksen käynnistyessä.
+        Ajastin pyörii VAIN silloin kun jokin tallennettu laite oikeasti puuttuu —
+        kun kaikki laitteet löytyvät, ajastinta ei ole edes käynnissä."""
+        missing = self._input_device_missing or self._output_devices_missing
+        if missing:
+            if self._device_reconnect_timer is None:
+                self._device_reconnect_timer = QTimer(self)
+                self._device_reconnect_timer.timeout.connect(self._check_device_reconnect)
+                self._device_reconnect_timer.start(60_000)
+                self.append_status(
+                    "Tallennettua äänilaitetta ei löytynyt — yritetään uudelleen 60s välein"
+                )
+        elif self._device_reconnect_timer is not None:
+            self._device_reconnect_timer.stop()
+            self._device_reconnect_timer.deleteLater()
+            self._device_reconnect_timer = None
+
+    def _check_device_reconnect(self):
+        was_input_missing = self._input_device_missing
+        was_output_missing = self._output_devices_missing
+        self.refresh_all_devices()
+        if was_input_missing and not self._input_device_missing:
+            self.append_status("Mikrofoni palautui — vaihdettiin takaisin tallennettuun laitteeseen")
+        if was_output_missing and not self._output_devices_missing:
+            self.append_status("Äänilähtö palautui — vaihdettiin takaisin tallennettuun laitteeseen")
+
     def refresh_all_devices(self):
         self.populate_output_devices()
         self.populate_input_devices()
@@ -7869,6 +7910,11 @@ class App(QWidget):
         if not matched:
             # No saved preference or device not found — combo is at 0, ensure monitor starts
             self.on_input_device_changed()
+
+        self._input_device_missing = bool(
+            (saved_input_name or saved_input_device is not None) and not matched
+        )
+        self._update_device_reconnect_watch()
 
     def get_selected_devices(self):
         """Get list of selected output device indices (or None if none)."""
