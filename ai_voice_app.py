@@ -399,7 +399,7 @@ EDGE_VOICES = {
     "Arabic": "ar-SA-ZariyahNeural",
 }
 
-APP_VERSION = "1.3.118"
+APP_VERSION = "1.3.119"
 GITHUB_REPO = "JuhaFIN1/one-voice-royale"
 
 # =========================
@@ -7840,6 +7840,15 @@ class App(QWidget):
             self.append_status("Äänilähtö palautui — vaihdettiin takaisin tallennettuun laitteeseen")
 
     def refresh_all_devices(self):
+        # PortAudio rakentaa laitelistansa vain kerran alustuksessa eikä huomaa
+        # hotplug-laitteita (esim. RodeCasterin päälle kytkemistä) automaattisesti —
+        # sd.query_devices() palauttaisi ilman tätä aina saman vanhentuneen listan.
+        # _terminate()/_initialize() pakottaa PortAudion skannaamaan laitteet uudelleen.
+        try:
+            sd._terminate()
+            sd._initialize()
+        except Exception:
+            pass
         self.populate_output_devices()
         self.populate_input_devices()
 
