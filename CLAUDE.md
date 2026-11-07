@@ -128,3 +128,19 @@ Sovellus nimettiin uudelleen "Voice Royale" → "One Voice Royale" (repo: `voice
 `.github/workflows/release.yml` — triggeröityy `v*`-tagista:
 - Windows: PyInstaller → Inno Setup → signtool → release asset
 - macOS: PyInstaller → DMG → ad-hoc sign → release asset
+
+## Palvelin ja työpaikka
+- Projekti on palvelimella `/srv/BluexDEV/one-voice-royale` (BluexDEV-kontti, Debian), GitHub `JuhaFIN1/one-voice-royale` (`main`). Käytä yhdestä paikasta kerrallaan; tarkista `git status` ja `bt-sessions` ennen isoja muutoksia. Lopettaessa commit (push vain luvalla).
+- **Buildit, allekirjoitus ja testit äänilaitteilla ajetaan Juhan koneella tai GitHub Actionsissa** (PyInstaller, Inno Setup, signtool, DMG): ei tällä palvelimella (6 GB RAM, hidas HDD). Täällä muokataan koodi ja dokumentit. Ei UAC-/asennusnappien klikkausta testeissä.
+- Seuraamattomat `plan.md`, `project.md`, `ui_mockup.html`, `AUTH_INTEGRATION_*` pysyvät poissa gitistä (projektin oma sääntö); älä `git add -A`.
+- `D:\BluexDEV`-polut vanhoissa dokumenteissa/kommenteissa ovat historiaa (vendoroidut SDK-tiedostot jätetty koskematta).
+
+## Salaisuusholvi
+- Salasanat, avaimet ja tokenit vain holvissa (`bt-secret`, projekti `one-voice-royale`); et koskaan näe etkä tulosta niitä. Käyttö: `bt-secret run one-voice-royale -- <komento>`; `bt-secret status one-voice-royale` näyttää vain nimet. Arvon asettaa vain Juha. Salaisuuksien tarkistuksessa raportoi vain tiedosto, tyyppi ja määrä.
+- Salaisuusskannaus 2026-11-07: gitin historiassa ei ole koskaan ollut salaisuus-, varmenne- tai tunnustiedostoja (vain `credentials.env.example`); koodin osumat ovat viittauksia asetuksiin. Palvelimen levyllä on gitignorettuja salaisuustiedostoja (tunnus- ja ympäristötiedostot, `bluexdev_auth.json`, `bluexdev_secure.bin`, `certs/`, `app_settings.json`): älä lue tai tulosta. Holvi on luotu, avaimet tyhjiä.
+- GitHub-salaisuudet release.yml:ssä: `BLUEXDEV_API_KEY`, `BLUEXDEV_APP_SECRET`, `SIGN_CERT_BASE64`, `SIGN_CERT_PASSWORD` (asetetaan GitHubissa, ei repossa).
+
+## TEHTÄVÄT
+- Siirrä paikallisten salaisuustiedostojen arvot holviin Juhan kanssa (tunnus-/ympäristötiedostot, auth-tiedot, allekirjoitusvarmenteen salasana); ratkaise ensin varmennetiedoston sijainti (nyt vain `certs/`, ei varmuuskopiota).
+- Päätös Juhalle: poistetaanko valmiit buildit `installer_output` (501 Mt) ja `dist-linux` (111 Mt) palvelimen HDD:ltä vai säilytetäänkö ne.
+- v1.3.119:n RodeCaster-palautus on yhä vahvistamatta laitteella (muisti).
