@@ -144,3 +144,8 @@ Sovellus nimettiin uudelleen "Voice Royale" → "One Voice Royale" (repo: `voice
 - Siirrä paikallisten salaisuustiedostojen arvot holviin Juhan kanssa (tunnus-/ympäristötiedostot, auth-tiedot, allekirjoitusvarmenteen salasana); ratkaise ensin varmennetiedoston sijainti (nyt vain `certs/`, ei varmuuskopiota).
 - Päätös Juhalle: poistetaanko valmiit buildit `installer_output` (501 Mt) ja `dist-linux` (111 Mt) palvelimen HDD:ltä vai säilytetäänkö ne.
 - v1.3.119:n RodeCaster-palautus on yhä vahvistamatta laitteella (muisti).
+
+## Raskaat buildit Juhan koneella (pakollinen)
+- Raskasta buildia (npm run build, vite, cargo/tauri, gradle, docker) EI ajeta palvelimella. Aja itse: `bt-remote run build-<projekti>` (Win11 ensin, Mac varalla; loki livenä; tulos `/srv/builds/<projekti>/build`). Sama kuin deploy: Juha odottaa että osaat käyttää tätä itse.
+- Jos projektille ei ole manifestia (`bt-build-manifest --list`): `SendMessage` bluexdev-term-sessiolle (nimi `ListAgents`:sta): "lisää build <projekti>: kansio .., tulos-hakemisto .., komennot ..". Älä muokkaa bluexdev-termin `builds/`-kansiota äläkä aja kahta buildia yhtä aikaa.
+- Ohje: `/srv/BluexDEV/bluexdev-term/builds/README.md`. Koneet: `bt-remote targets`. Jos kaikki koneet offline: kerro Juhalle, älä buildaa palvelimella.
