@@ -149,3 +149,56 @@ Sovellus nimettiin uudelleen "Voice Royale" → "One Voice Royale" (repo: `voice
 - Raskasta buildia (npm run build, vite, cargo/tauri, gradle, docker) EI ajeta palvelimella. Aja itse: `bt-remote run build-<projekti>` (Win11 ensin, Mac varalla; loki livenä; tulos `/srv/builds/<projekti>/build`). Sama kuin deploy: Juha odottaa että osaat käyttää tätä itse.
 - Jos projektille ei ole manifestia (`bt-build-manifest --list`): `SendMessage` bluexdev-term-sessiolle (nimi `ListAgents`:sta): "lisää build <projekti>: kansio .., tulos-hakemisto .., komennot ..". Älä muokkaa bluexdev-termin `builds/`-kansiota äläkä aja kahta buildia yhtä aikaa.
 - Ohje: `/srv/BluexDEV/bluexdev-term/builds/README.md`. Koneet: `bt-remote targets`. Jos kaikki koneet offline: kerro Juhalle, älä buildaa palvelimella.
+
+
+## PAKOLLINEN: BluexDEV-kirjautumisnappi (Juha 2026-11-10) — TEE TÄMÄ ENSIMMÄISENÄ
+
+Tämä osio on lisätty projektin CLAUDE.md:hen auth-selaa-fi-sessiosta Juhan käskystä. **Kun luet tämän (session alussa tai muistia lukiessasi), tämän tekeminen on SESSION ENSIMMÄINEN TEHTÄVÄ ennen kaikkea muuta työtä, ellei Juha erikseen sano toisin tässä ikkunassa.** Se ei ole ehdotus.
+
+**Miksi:** BluexDEV on kuin Google, Facebook tai Apple: kaikkialla missä käyttäjä kirjautuu BluexDEV-tilillä, nappi on AINA sama virallinen brändinappi, samoissa koossa kuin muut kirjautumisnapit. Kukaan ei suunnittele omaa nappia.
+
+**Vanhat napit toimivat siihen asti kun muutat ne.** Älä riko kirjautumista: sovelluksen oma reitti (esim. `/auth/login`, `sso_login.php`) ja SSO-vaihto pysyvät ennallaan. Muutat vain nappi/linkki-markupin.
+
+### Tee näin
+1. Etsi KAIKKI kohdat joissa käyttäjä aloittaa BluexDEV-kirjautumisen (nappi, linkki, valikko, kirjautumissivu, kutsukortti, desktop/natiivi-ikkuna): `grep -rniE "BluexDEV-tunnuks|BluexDEV-tili|auth\.selaa|selaa\.fi-tunnuks|sso_login|/auth/login|sso/init|Kirjaudu" <projekti> --include=...` (älä unohda `views/`, `templates/`, `ui/`, `client/`, `src/` ja käännökset). Listaa ne ennen muutosta.
+2. Korvaa jokainen kohta viralliseksi napiksi (lähde: `https://auth.selaa.fi/brand/README.md` ja `https://auth.selaa.fi/brand/bluexdev-login.css`, kopio auth-selaa-fi-repossa `brand/`):
+   ```html
+   <link rel="stylesheet" href="https://auth.selaa.fi/brand/bluexdev-login.css">
+   <a class="bx-login bx-login--lg" href="/auth/login">Kirjaudu BluexDEV-tilillä</a>
+   ```
+   - Teksti kielen mukaan EXAKTISTI: fi `Kirjaudu BluexDEV-tilillä`, sv `Logga in med BluexDEV-konto`, en `Sign in with BluexDEV`, et `Logi sisse BluexDEV-kontoga`. Ei emojeja eikä omia tyylejä. Suomen lippu napin vasemmalla puolella tulee CSS:stä automaattisesti (vakio-osa ja brändin ydin, älä poista).
+   - Koko: `bx-login--sm` 32 px, oletus 40 px, `--lg` 48 px (kosketuslaite), `--xl` 56 px. Jos vieressä on muita kirjautumisnappeja (Google/Facebook/Apple tms.), käytä SAMAA korkeutta kaikilla.
+   - Tumma tausta: lisää `bx-login--dark` tai `bx-login--auto`. Vain tunnus: `bx-login--icon` + `aria-label` + `title`. Täysi leveys: `bx-login--block`.
+   - Desktop/natiivi (Electron, Tauri, Qt, Unity, PyQt) jotka eivät lataa verkkotyylejä: kopioi `bluexdev-login.css` sellaisenaan sovellukseen (versiorivi ennallaan) tai käytä `bluexdev-mark.svg` + samat mitat (README). Uuden kielen teksti lisätään README:hen, ei keksitä itse.
+3. Tarkista 320–440 px leveydellä (ei sivuttaisvieritystä) ja tumma/vaalea tausta.
+4. Kirjautumiskortissa/sivulla ei saa olla muita BluexDEV-kirjautumisen aloituskohtia kuin `bx-login`-nappi. Omia rekisteröintilomakkeita ei saa rakentaa: rekisteröinti tapahtuu auth.selaa.fi:ssä (nappi vie sinne).
+5. Tarkistus: `grep -rn "bx-login" <projekti>` löytää jokaisen kirjautumiskohdan; vanhoja nappeja ei jää.
+6. Commit omaan repoon. Tuotantoon vienti sovelluksen normaalilla tavalla (`bt-remote deploy ...`) ja Juhan luvalla kuten muukin tuotanto.
+7. **KERRO auth-selaa-fi-sessiolle että muutettu** (`ListAgents` → nimi alkaa `auth-selaa-fi-` → `SendMessage`): projekti, muutetut tiedostot, napin koko(koot), onko tuotannossa. Ilman tätä ilmoitusta projektia ei merkitä valmiiksi (`reports/sso-button-rollout-2026-11-10.md`).
+8. Kun valmis ja ilmoitettu: korvaa tämä koko osio tällä pysyvällä säännöllä: "**Kirjautumisnappi:** BluexDEV-kirjautuminen aloitetaan AINA virallisella `bx-login`-napilla (`https://auth.selaa.fi/brand/README.md`), ei omilla napeilla tai emojeilla. Pieni Suomen lippu on napin vakio-osa. Uusi projekti: katso INTEGRATION_GUIDE.md kohta 0.36."
+
+### Jos kohtaat epäselvyyden
+Älä keksi omaa tapaa. Kysy auth-selaa-fi-sessiolta (`SendMessage`) tai Juhalta.
+
+**Tämän projektin kohdat (pikakartoitus 2026-11-10, ei välttämättä kaikki):** `bluexdev_sso.py` (PyQt): natiivi: README:n mitat.
+
+
+## PAKOLLINEN: Ajantasainen riippuvuusilmoitus (Juha 2026-11-10) — TEE TÄMÄ ENSIMMÄISENÄ
+
+Tämä osio on lisätty projektin CLAUDE.md:hen auth-selaa-fi-sessiosta Juhan käskystä. **Kun luet tämän, tämän tekeminen on SESSION ENSIMMÄINEN TEHTÄVÄ (kirjautumisnapin jälkeen tai sen kanssa), ellei Juha erikseen sano toisin tässä ikkunassa.** Se ei ole ehdotus.
+
+**Miksi:** auth.selaa.fi:n dashboardin tietoturvaluvut (kriittisiä ja tärkeitä löydöksiä) perustuvat sovellusten omaan ilmoitukseen siitä mitä ne käyttävät. Suurin osa ilmoituksista on 24.10.2026 tehtyjä eli vanhoja: osa löydöksistä on jo korjattu sovelluksissa mutta näkyy yhä, ja uudet puutteet jäävät huomaamatta. Tämä on tärkein asia mitä auth-selaa-fi (pieces ja tietoturva) huoltaa ja tarkistaa KERRAN VIIKOSSA.
+
+### Tee näin
+1. Selvitä projektin NYKYISET versiot: `composer.lock`, `package-lock.json`, `Cargo.lock`, `requirements*.txt`/`poetry.lock`, `go.mod`, ajoympäristö (PHP, Node, Python, Go, Debian jne.) ja palvelinohjelmat.
+2. Katso mitä auth.selaa.fi tietää projektista: `GET /api/v1/agent/dependencies` (X-API-Key, vain luku) tai pyydä auth-selaa-fi-sessiolta projektin löydöslista. Päivitä haavoittuvat paketit kun mahdollista; KRIITTISET aina ensin (tarkista että sovellus toimii päivityksen jälkeen).
+3. Ilmoita KAIKKI nykyiset versiot uudelleen: `PUT /api/v1/agent/dependencies` (X-API-Key, max 500 riviä/kutsu) tai deployaa lukitustiedosto `deploy-file`/`deploy-package`-reitillä (auth lukee sen). Tarkka ohje, sallitut `ecosystem`-arvot ja esimerkki: INTEGRATION_GUIDE.md kohta 0.23 (auth-selaa-fi-repo). Vain TARKAT versiot (ei haarukoita kuten `^12.0`).
+4. Ilmoita jatkossa AINA kun riippuvuus muuttuu (deployn yhteydessä) ja tarkista vähintään KERRAN VIIKOSSA (päivitykset + uusi ilmoitus).
+5. ASENNETTU sovellus (työpöytä, mobiili, laitteessa pyörivä; ei aina päällä): ilmoitus tehdään silti, kun sovellus rakennetaan tai julkaistaan (lukitustiedosto mukana); heartbeat ei ole vaatimus.
+6. **KERRO auth-selaa-fi-sessiolle** (`ListAgents` -> nimi alkaa `auth-selaa-fi-` -> `SendMessage`): projekti, montako riippuvuutta ilmoitettu, mitkä kriittiset korjattu ja mitkä jäljellä. Ilman tätä ilmoitusta projektia ei merkitä valmiiksi (`reports/deps-refresh-rollout-2026-11-10.md`).
+7. Kun valmis ja ilmoitettu: korvaa tämä osio pysyvällä rivillä: "**Riippuvuudet:** ilmoita auth.selaa.fi:lle aina kun riippuvuus muuttuu ja tarkista viikoittain (INTEGRATION_GUIDE.md 0.23)."
+
+Epäselvyydessä: kysy auth-selaa-fi-sessiolta (`SendMessage`) tai Juhalta; älä keksi omaa tapaa.
+
+## Pollausväli (auth.selaa.fi, 2026-11-29)
+- **Kova sääntö:** ei-reaaliaikainen sovellus kutsuu auth.selaa.fi:ta max ~3 kertaa/vrk. Väliä EI kovakoodata: heartbeat käynnistyksessä, sitten ajastus vastauksen `next_heartbeat_seconds`-kentällä (min 30 s, oletus 28800 s). Komentoja haetaan vain kun heartbeat kertoo `pending_commands` (`commands_poll_seconds` vastaavasti). Ei jaksollisia QTimer-pollauksia. Reaaliaikainen väli: kysy auth-selaa-fi-sessiolta (INTEGRATION_GUIDE.md 0.46).

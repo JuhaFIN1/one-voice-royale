@@ -5710,9 +5710,11 @@ class App(QWidget):
         self._bluex_timer.timeout.connect(self._drain_bluex_queue)
         self._bluex_timer.start(200)
 
+        # Heartbeat: first call at startup, then the interval comes from the server
+        # (next_heartbeat_seconds, default 28800 s; hard rule: max ~3 calls/day).
         self._bluex_heartbeat_timer = QTimer(self)
+        self._bluex_heartbeat_timer.setSingleShot(True)
         self._bluex_heartbeat_timer.timeout.connect(self._bluex_send_heartbeat)
-        self._bluex_heartbeat_timer.start(60000)
         QTimer.singleShot(2000, self._bluex_send_heartbeat)
         QTimer.singleShot(2500, self._bluex_check_version)
         QTimer.singleShot(3000, self._bluex_fetch_flags)
@@ -8844,6 +8846,8 @@ class App(QWidget):
                 self._on_bluex_version_result(payload)
             elif kind == "changelog":
                 self._on_bluex_changelog_result(payload)
+            elif kind == "hb_next":
+                self._bluex_heartbeat_timer.start(int(payload) * 1000)
             elif kind == "flags":
                 self._bluex_flags = payload
             elif kind == "config":
@@ -8869,12 +8873,18 @@ class App(QWidget):
         if _bluex_agent is None:
             return
         def _worker():
+            secs = 28800
             try:
                 resp = _bluex_agent.heartbeat(APP_VERSION)
+                try:
+                    secs = int(resp.get("next_heartbeat_seconds") or 28800)
+                except (TypeError, ValueError):
+                    secs = 28800
+                if resp.get("pending_commands"):
+                    self._bluex_fetch_commands()
             except Exception:
-                return
-            if resp.get("pending_commands"):
-                self._bluex_fetch_commands()
+                pass
+            self._bluex_queue.put(("hb_next", max(30, secs)))
         threading.Thread(target=_worker, daemon=True).start()
 
     def _bluex_check_version(self):
