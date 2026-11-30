@@ -8,7 +8,7 @@ REM ============================================================
 set NAME=One Voice Royale
 set SCRIPT=ai_voice_app.py
 set VENV_PYTHON=.venv\Scripts\python.exe
-set VERSION=1.3.119
+set VERSION=1.3.120
 set ISCC="C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 set INNO_INSTALLER_URL=https://files.jrsoftware.org/is/6/innosetup-6.3.3.exe
 set INNO_TEMP=%TEMP%\innosetup_installer.exe
@@ -54,7 +54,7 @@ echo.
 if errorlevel 1 (
     echo.
     echo *** PyInstaller FAILED â€” check errors above ***
-    pause
+    if not defined BT_BUILD pause
     exit /b 1
 )
 
@@ -74,7 +74,7 @@ powershell -NoProfile -Command ^
 if not exist "streamdeck-plugin\com.onevoiceroyale.streamDeckPlugin" (
     echo.
     echo *** Stream Deck plugin build FAILED ***
-    pause
+    if not defined BT_BUILD pause
     exit /b 1
 )
 echo Stream Deck plugin built.
@@ -92,7 +92,7 @@ if not exist %ISCC% (
         "Invoke-WebRequest -Uri '%INNO_INSTALLER_URL%' -OutFile '%INNO_TEMP%'" 2>nul
     if not exist "%INNO_TEMP%" (
         echo Download failed. Install Inno Setup manually from https://jrsoftware.org/isdl.php
-        pause
+        if not defined BT_BUILD pause
         exit /b 1
     )
     echo Installing Inno Setup silently...
@@ -100,7 +100,7 @@ if not exist %ISCC% (
     del "%INNO_TEMP%"
     if not exist %ISCC% (
         echo Inno Setup install failed. Install it manually and re-run.
-        pause
+        if not defined BT_BUILD pause
         exit /b 1
     )
     echo Inno Setup installed.
@@ -114,7 +114,7 @@ if not exist installer_output mkdir installer_output
 if errorlevel 1 (
     echo.
     echo *** Installer build FAILED â€” check errors above ***
-    pause
+    if not defined BT_BUILD pause
     exit /b 1
 )
 
@@ -149,7 +149,7 @@ echo Signing: %INSTALLER%
 
 if errorlevel 1 (
     echo *** Signing FAILED â€” check cert path and password in .env ***
-    pause
+    if not defined BT_BUILD pause
     exit /b 1
 )
 echo Signing complete.
@@ -167,4 +167,4 @@ echo  Users run it and follow the wizard.
 echo  After install they must add their OPENAI_API_KEY
 echo  to credentials.env in the installation folder.
 echo ============================================================
-pause
+if not defined BT_BUILD pause
