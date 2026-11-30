@@ -128,8 +128,10 @@ Sovellus nimettiin uudelleen "Voice Royale" → "One Voice Royale" (repo: `voice
 **GitHub Actionsissa EI ajeta buildeja (Juha 2026-11-30).** Buildit ja julkaisupaketit tehdään Juhan omalla koneella, Windowsilla tai Macilla; älä pushaa `v*`-tagia (se käynnistäisi `.github/workflows/release.yml`:n) äläkä ehdota Actions-buildia.
 - Windows: PyInstaller → Inno Setup → signtool (`build_app.bat`) → `installer_output\`
 - macOS: PyInstaller → DMG → ad-hoc sign (Macilla)
-- Palvelimelta: `bt-remote run build-one-voice-royale` (manifesti puuttuu vielä: pyydä bluexdev-term-sessiota lisäämään ennen käyttöä; `bt-build-manifest --list`)
-- `release.yml` on vanhentunut, ei käytössä; paketit liitetään GitHub-releaseen Juhan koneelta.
+- Palvelimelta: `bt-remote run build-one-voice-royale juhapp25` (Windows, tulos `/srv/builds/one-voice-royale/build/`), `bt-remote run install-one-voice-royale juhapp25` (hiljainen asennus; asentuu vanhaan kansioon `C:\Program Files (x86)\AI Voice Router\`), `bt-remote run build-one-voice-royale-mac macbook` (`tools/build_macos.sh`, arm64-DMG, tulos `/srv/builds/one-voice-royale-mac/build/`; kone annettava). Intel-DMG puuttuu. Pitkä ajo: ohjaa lokiin taustalle (foreground-raja 600 s). Manifestit hallitsee bluexdev-term-sessio.
+- Julkaisussa päivitä versio KOLMEEN paikkaan käsin: `ai_voice_app.py` APP_VERSION, `installer.iss` (AppVersion + OutputBaseFilename), `build_app.bat` VERSION. `build_app.bat` ei pysähdy (`pause`) kun `BT_BUILD` on asetettu.
+- Lähde haetaan palvelimen työkansiosta (ei gitistä), joten gitignorettu `bluexdev_secrets.py` tulee mukaan (SSO toimii; todettu 2026-11-30). Windows-asennin on allekirjoittamaton (varmenne ei ole koneella), Mac ad-hoc.
+- `release.yml` on vanhentunut, ei käytössä.
 
 ## Palvelin ja työpaikka
 - Projekti on palvelimella `/srv/BluexDEV/one-voice-royale` (BluexDEV-kontti, Debian), GitHub `JuhaFIN1/one-voice-royale` (`main`). Käytä yhdestä paikasta kerrallaan; tarkista `git status` ja `bt-sessions` ennen isoja muutoksia. Lopettaessa commit (push vain luvalla).
@@ -203,4 +205,4 @@ Tämä osio on lisätty projektin CLAUDE.md:hen auth-selaa-fi-sessiosta Juhan k�
 Epäselvyydessä: kysy auth-selaa-fi-sessiolta (`SendMessage`) tai Juhalta; älä keksi omaa tapaa.
 
 ## Pollausväli (auth.selaa.fi, 2026-11-29)
-- **Kova sääntö:** ei-reaaliaikainen sovellus kutsuu auth.selaa.fi:ta max ~3 kertaa/vrk. Väliä EI kovakoodata: heartbeat käynnistyksessä, sitten ajastus vastauksen `next_heartbeat_seconds`-kentällä (min 30 s, oletus 28800 s). Komentoja haetaan vain kun heartbeat kertoo `pending_commands` (`commands_poll_seconds` vastaavasti). Ei jaksollisia QTimer-pollauksia. Reaaliaikainen väli: kysy auth-selaa-fi-sessiolta (INTEGRATION_GUIDE.md 0.46).
+- **Kova sääntö:** ei-reaaliaikainen sovellus kutsuu auth.selaa.fi:ta max ~3 kertaa/vrk. Väliä EI kovakoodata: heartbeat käynnistyksessä, sitten ajastus vastauksen `next_heartbeat_seconds`-kentällä (min 30 s, oletus 28800 s). Komentoja haetaan vain kun heartbeat kertoo `pending_commands` (`commands_poll_seconds` vastaavasti). Ei jaksollisia QTimer-pollauksia. Reaaliaikainen väli: kysy auth-selaa-fi-sessiolta (INTEGRATION_GUIDE.md 0.46). Toteutus: `_bluex_send_heartbeat` -> jono `hb_next` -> yksilaukauksinen `_bluex_heartbeat_timer` (v1.3.120).
