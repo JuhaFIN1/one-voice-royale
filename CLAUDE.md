@@ -125,13 +125,15 @@ Sovellus nimettiin uudelleen "Voice Royale" → "One Voice Royale" (repo: `voice
 
 ## Releases
 
-`.github/workflows/release.yml` — triggeröityy `v*`-tagista:
-- Windows: PyInstaller → Inno Setup → signtool → release asset
-- macOS: PyInstaller → DMG → ad-hoc sign → release asset
+**GitHub Actionsissa EI ajeta buildeja (Juha 2026-11-30).** Buildit ja julkaisupaketit tehdään Juhan omalla koneella, Windowsilla tai Macilla; älä pushaa `v*`-tagia (se käynnistäisi `.github/workflows/release.yml`:n) äläkä ehdota Actions-buildia.
+- Windows: PyInstaller → Inno Setup → signtool (`build_app.bat`) → `installer_output\`
+- macOS: PyInstaller → DMG → ad-hoc sign (Macilla)
+- Palvelimelta: `bt-remote run build-one-voice-royale` (manifesti puuttuu vielä: pyydä bluexdev-term-sessiota lisäämään ennen käyttöä; `bt-build-manifest --list`)
+- `release.yml` on vanhentunut, ei käytössä; paketit liitetään GitHub-releaseen Juhan koneelta.
 
 ## Palvelin ja työpaikka
 - Projekti on palvelimella `/srv/BluexDEV/one-voice-royale` (BluexDEV-kontti, Debian), GitHub `JuhaFIN1/one-voice-royale` (`main`). Käytä yhdestä paikasta kerrallaan; tarkista `git status` ja `bt-sessions` ennen isoja muutoksia. Lopettaessa commit (push vain luvalla).
-- **Buildit, allekirjoitus ja testit äänilaitteilla ajetaan Juhan koneella tai GitHub Actionsissa** (PyInstaller, Inno Setup, signtool, DMG): ei tällä palvelimella (6 GB RAM, hidas HDD). Täällä muokataan koodi ja dokumentit. Ei UAC-/asennusnappien klikkausta testeissä.
+- **Buildit, allekirjoitus ja testit äänilaitteilla ajetaan Juhan koneella (Windows/Mac), ei GitHub Actionsissa** (PyInstaller, Inno Setup, signtool, DMG): ei tällä palvelimella (6 GB RAM, hidas HDD). Täällä muokataan koodi ja dokumentit. Ei UAC-/asennusnappien klikkausta testeissä.
 - Seuraamattomat `plan.md`, `project.md`, `ui_mockup.html`, `AUTH_INTEGRATION_*` pysyvät poissa gitistä (projektin oma sääntö); älä `git add -A`.
 - `D:\BluexDEV`-polut vanhoissa dokumenteissa/kommenteissa ovat historiaa (vendoroidut SDK-tiedostot jätetty koskematta).
 
