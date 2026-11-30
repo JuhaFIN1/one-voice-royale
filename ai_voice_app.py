@@ -74,7 +74,7 @@ from openai import OpenAI
 
 from bluexdev_agent import BluexDevAgent
 from bluexdev_config import BLUEXDEV_APP_SLUG, BLUEXDEV_BASE_URL, resolve_app_credentials
-from bluexdev_license import ensure_access
+from bluexdev_license import AccessStatus, ensure_access
 from bluexdev_pieces import ack_piece, get_pieces
 from bluexdev_sso import SsoLoginFlow, clear_session, load_session, save_session
 
@@ -5710,23 +5710,13 @@ class App(QWidget):
         self._bluex_timer.timeout.connect(self._drain_bluex_queue)
         self._bluex_timer.start(200)
 
-        # Heartbeat: first call at startup, then the interval comes from the server
-        # (next_heartbeat_seconds, default 28800 s; hard rule: max ~3 calls/day).
-        self._bluex_heartbeat_timer = QTimer(self)
-        self._bluex_heartbeat_timer.setSingleShot(True)
-        self._bluex_heartbeat_timer.timeout.connect(self._bluex_send_heartbeat)
-        QTimer.singleShot(2000, self._bluex_send_heartbeat)
-        QTimer.singleShot(2500, self._bluex_check_version)
-        QTimer.singleShot(3000, self._bluex_fetch_flags)
-        QTimer.singleShot(3500, self._bluex_fetch_config)
-        QTimer.singleShot(4000, self._bluex_fetch_notifications)
-        QTimer.singleShot(4500, self._bluex_fetch_platform_announcements)
-        QTimer.singleShot(5000, self._bluex_sync_pieces)
-        if self._bluex_session:
-            QTimer.singleShot(1000, self._bluex_verify_access_bg)
-        _saved_license_key = self.settings.get("bluexdev_license_key", "")
-        if _saved_license_key:
-            QTimer.singleShot(800, lambda: self._bluex_verify_license_key(_saved_license_key))
+        # Louhi-liikennesääntö (Juha 2026-11-30): kaikki automaattiset auth.selaa.fi-kutsut
+        # kulkevat yhden ajastimen kautta: heartbeat 1/vrk (palvelimen väli jos pidempi),
+        # muut haut + lisenssi/versio 1/vko, asennuskohtainen pysyvä viive 0-6 h, jitter,
+        # peräkkäin (ei purskeita), virheessä backoff max 24 h. Ei käynnistyskutsuja.
+        self._bluex_sched_init()
+        self._bluex_apply_cached_access()
+        self._bluex_sched_timer.start(5000)
 
     # ============ Card builders ============
 
@@ -8834,6 +8824,111 @@ class App(QWidget):
 
     # ============ BluexDev (auth.selaa.fi): SSO / trial / license / heartbeat ============
 
+    # ---- Louhi-liikennesääntö: ajastin ----
+    _BLUEX_DAY = 86400
+    _BLUEX_WEEK = 604800
+    _BLUEX_TASK_PERIOD = {
+        "heartbeat": 86400, "version": 604800, "flags": 604800, "config": 604800,
+        "notifications": 604800, "announcements": 604800, "pieces": 604800,
+        "access": 604800, "license": 604800,
+    }
+    _BLUEX_CACHE_MAX_AGE = 14 * 86400  # viikon tarkistus + viikon varaaika
+
+    def _bluex_sched_init(self):
+        import random
+        st = self.settings.get("_bluex_sched")
+        if not isinstance(st, dict):
+            st = {}
+        st.setdefault("delay", random.randint(0, 6 * 3600))  # pysyvä, asennuskohtainen
+        st.setdefault("first", time.time())
+        if not isinstance(st.get("next"), dict):
+            st["next"] = {}
+        if not isinstance(st.get("fail"), dict):
+            st["fail"] = {}
+        self.settings["_bluex_sched"] = st
+        save_settings(self.settings)
+        self._bluex_sched_timer = QTimer(self)
+        self._bluex_sched_timer.setSingleShot(True)
+        self._bluex_sched_timer.timeout.connect(self._bluex_sched_tick)
+
+    def _bluex_apply_cached_access(self):
+        """Käytä viimeksi tallennettua tilaa ilman verkkokutsua (tuore < 14 vrk)."""
+        now = time.time()
+        c = self.settings.get("_bluex_access_cache")
+        if self._bluex_session and isinstance(c, dict) and now - c.get("ts", 0) < self._BLUEX_CACHE_MAX_AGE:
+            self._bluex_access = AccessStatus(bool(c.get("allowed")), c.get("status", "none"),
+                                              c.get("days_remaining"), c.get("expires_at"))
+        lc = self.settings.get("_bluex_license_cache")
+        if (self.settings.get("bluexdev_license_key") and isinstance(lc, dict)
+                and lc.get("valid") and now - lc.get("ts", 0) < self._BLUEX_CACHE_MAX_AGE):
+            self._bluex_license_status = dict(lc.get("result") or {"valid": True})
+        self._bluex_recompute_lock()
+
+    def _bluex_task_applicable(self, task):
+        if _bluex_agent is None:
+            return False
+        if task == "access":
+            return bool(self._bluex_session)
+        if task == "license":
+            return bool(self.settings.get("bluexdev_license_key"))
+        if task == "pieces":
+            return bool(BLUEXDEV_API_KEY)
+        return True
+
+    def _bluex_task_next(self, task):
+        st = self.settings["_bluex_sched"]
+        n = st["next"].get(task)
+        if n is not None:
+            return n
+        cache = {"access": "_bluex_access_cache", "license": "_bluex_license_cache"}.get(task)
+        if cache and not self.settings.get(cache):
+            return 0  # kertaluonteinen: ei välimuistia (esim. päivitys vanhasta versiosta)
+        return st["first"] + st["delay"]
+
+    def _bluex_task_done(self, task, ok, period=None):
+        """Aseta seuraava ajankohta: onnistui -> jakso + jitter, virhe -> backoff (max 24 h)."""
+        import random
+        st = self.settings["_bluex_sched"]
+        now = time.time()
+        if ok:
+            st["fail"][task] = 0
+            gap = (period or self._BLUEX_TASK_PERIOD[task]) + random.randint(0, 900)
+        else:
+            n = int(st["fail"].get(task, 0)) + 1
+            st["fail"][task] = n
+            gap = min(self._BLUEX_DAY, 6 * 3600 * (2 ** (n - 1))) * (1 + random.random() * 0.2)
+        st["next"][task] = now + gap
+        save_settings(self.settings)
+
+    def _bluex_sched_tick(self):
+        import random
+        now = time.time()
+        due = [t for t in self._BLUEX_TASK_PERIOD
+               if self._bluex_task_applicable(t) and self._bluex_task_next(t) <= now]
+        if due:
+            task = due[0]
+            # optimistinen: estää uudelleenajon jos tulos ei palaa; tulos korjaa arvon
+            self._bluex_task_done(task, True)
+            self._bluex_run_task(task)
+            self._bluex_sched_timer.start(random.randint(20, 60) * 1000)
+            return
+        nxt = [self._bluex_task_next(t) for t in self._BLUEX_TASK_PERIOD if self._bluex_task_applicable(t)]
+        wait = (min(nxt) - now) if nxt else 3600
+        self._bluex_sched_timer.start(int(min(max(wait, 60), 3600)) * 1000)
+
+    def _bluex_run_task(self, task):
+        {
+            "heartbeat": self._bluex_send_heartbeat,
+            "version": self._bluex_check_version,
+            "flags": self._bluex_fetch_flags,
+            "config": self._bluex_fetch_config,
+            "notifications": self._bluex_fetch_notifications,
+            "announcements": self._bluex_fetch_platform_announcements,
+            "pieces": self._bluex_sync_pieces,
+            "access": self._bluex_verify_access_bg,
+            "license": lambda: self._bluex_verify_license_key(self.settings.get("bluexdev_license_key", "")),
+        }[task]()
+
     def _drain_bluex_queue(self):
         while True:
             try:
@@ -8847,7 +8942,10 @@ class App(QWidget):
             elif kind == "changelog":
                 self._on_bluex_changelog_result(payload)
             elif kind == "hb_next":
-                self._bluex_heartbeat_timer.start(int(payload) * 1000)
+                # palvelimen väli, mutta ei koskaan alle 1 vrk
+                self._bluex_task_done("heartbeat", True, max(self._BLUEX_DAY, int(payload)))
+            elif kind == "sched_fail":
+                self._bluex_task_done(payload, False)
             elif kind == "flags":
                 self._bluex_flags = payload
             elif kind == "config":
@@ -8873,18 +8971,19 @@ class App(QWidget):
         if _bluex_agent is None:
             return
         def _worker():
-            secs = 28800
+            secs = self._BLUEX_DAY
             try:
                 resp = _bluex_agent.heartbeat(APP_VERSION)
                 try:
-                    secs = int(resp.get("next_heartbeat_seconds") or 28800)
+                    secs = int(resp.get("next_heartbeat_seconds") or self._BLUEX_DAY)
                 except (TypeError, ValueError):
-                    secs = 28800
+                    secs = self._BLUEX_DAY
                 if resp.get("pending_commands"):
                     self._bluex_fetch_commands()
             except Exception:
-                pass
-            self._bluex_queue.put(("hb_next", max(30, secs)))
+                self._bluex_queue.put(("sched_fail", "heartbeat"))
+                return
+            self._bluex_queue.put(("hb_next", secs))
         threading.Thread(target=_worker, daemon=True).start()
 
     def _bluex_check_version(self):
@@ -8896,6 +8995,7 @@ class App(QWidget):
                 data = _bluex_agent.check_version(APP_VERSION)
             except Exception:
                 data = None
+                q.put(("sched_fail", "version"))
             q.put(("version_check", data))
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -8950,6 +9050,7 @@ class App(QWidget):
                 flags = _bluex_agent.get_flags()
             except Exception:
                 flags = {}
+                q.put(("sched_fail", "flags"))
             q.put(("flags", flags))
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -8962,6 +9063,7 @@ class App(QWidget):
                 config = _bluex_agent.get_config()
             except Exception:
                 config = {}
+                q.put(("sched_fail", "config"))
             q.put(("config", config))
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -8974,6 +9076,7 @@ class App(QWidget):
                 entries = _bluex_agent.get_notifications()
             except Exception:
                 entries = []
+                q.put(("sched_fail", "notifications"))
             q.put(("notifications", entries))
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -8999,6 +9102,7 @@ class App(QWidget):
                 entries = _bluex_agent.get_platform_announcements(5)
             except Exception:
                 entries = []
+                q.put(("sched_fail", "announcements"))
             q.put(("platform_announcements", entries))
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -9081,6 +9185,7 @@ class App(QWidget):
                 pieces = get_pieces(BLUEXDEV_API_KEY, BLUEXDEV_BASE_URL)
             except Exception:
                 pieces = []
+                q.put(("sched_fail", "pieces"))
             piece = next((p for p in pieces if p.get("piece_slug") == "bluexdev-agent-sdk"), None)
             if piece and piece.get("is_stale"):
                 try:
@@ -9116,6 +9221,14 @@ class App(QWidget):
     def _on_bluex_access_result(self, status):
         self._bluex_checking = False
         self._bluex_access = status
+        if status.status == "error":
+            self._bluex_task_done("access", False)
+        else:
+            self.settings["_bluex_access_cache"] = {
+                "allowed": bool(status.allowed), "status": status.status,
+                "days_remaining": status.days_remaining, "expires_at": status.expires_at,
+                "ts": time.time()}
+            self._bluex_task_done("access", True)
         self._bluex_recompute_lock()
         if self._bluex_dialog is not None:
             self._bluex_dialog.refresh()
@@ -9140,6 +9253,8 @@ class App(QWidget):
         self._bluex_license_status = result
         if result.get("valid"):
             self.settings["bluexdev_license_key"] = key
+            self.settings["_bluex_license_cache"] = {"valid": True, "result": result, "ts": time.time()}
+            self._bluex_task_done("license", True)
             save_settings(self.settings)
             self.append_status(f"Lisenssiavain hyvaksytty (taso: {result.get('tier', '?')}).")
         else:
@@ -9193,6 +9308,8 @@ class App(QWidget):
         self._bluex_session = None
         self._bluex_access = None
         clear_session(BLUEXDEV_AUTH_FILE)
+        self.settings.pop("_bluex_access_cache", None)
+        save_settings(self.settings)
         self._bluex_recompute_lock()  # a saved license key can still keep access unlocked
         self.append_status("Kirjauduttu ulos BluexDev-tililta.")
         dialog.refresh()
@@ -9412,7 +9529,7 @@ class App(QWidget):
             pass
         try:
             self._bluex_timer.stop()
-            self._bluex_heartbeat_timer.stop()
+            self._bluex_sched_timer.stop()
             if self._bluex_login_flow is not None:
                 self._bluex_login_flow.cancel()
         except Exception:
