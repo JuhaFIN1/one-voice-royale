@@ -43,6 +43,8 @@ echo "== Info.plist + allekirjoitus =="
 PLIST="dist/$APP.app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'One Voice Royale needs microphone access for voice recognition.'" "$PLIST" || true
 /usr/libexec/PlistBuddy -c "Add :NSInputMonitoringUsageDescription string 'One Voice Royale needs input monitoring for global hotkeys.'" "$PLIST" || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $VERSION" "$PLIST" || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $VERSION" "$PLIST" || true
 /usr/libexec/PlistBuddy -c "Add :NSPrincipalClass string 'NSApplication'" "$PLIST" || true
 cat > entitlements.plist <<'ENT'
 <?xml version="1.0" encoding="UTF-8"?>
