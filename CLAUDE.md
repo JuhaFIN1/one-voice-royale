@@ -155,37 +155,8 @@ Sovellus nimettiin uudelleen "Voice Royale" → "One Voice Royale" (repo: `voice
 - Ohje: `/srv/BluexDEV/bluexdev-term/builds/README.md`. Koneet: `bt-remote targets`. Jos kaikki koneet offline: kerro Juhalle, älä buildaa palvelimella.
 
 
-## PAKOLLINEN: BluexDEV-kirjautumisnappi (Juha 2026-11-10) — TEE TÄMÄ ENSIMMÄISENÄ
-
-Tämä osio on lisätty projektin CLAUDE.md:hen auth-selaa-fi-sessiosta Juhan käskystä. **Kun luet tämän (session alussa tai muistia lukiessasi), tämän tekeminen on SESSION ENSIMMÄINEN TEHTÄVÄ ennen kaikkea muuta työtä, ellei Juha erikseen sano toisin tässä ikkunassa.** Se ei ole ehdotus.
-
-**Miksi:** BluexDEV on kuin Google, Facebook tai Apple: kaikkialla missä käyttäjä kirjautuu BluexDEV-tilillä, nappi on AINA sama virallinen brändinappi, samoissa koossa kuin muut kirjautumisnapit. Kukaan ei suunnittele omaa nappia.
-
-**Vanhat napit toimivat siihen asti kun muutat ne.** Älä riko kirjautumista: sovelluksen oma reitti (esim. `/auth/login`, `sso_login.php`) ja SSO-vaihto pysyvät ennallaan. Muutat vain nappi/linkki-markupin.
-
-### Tee näin
-1. Etsi KAIKKI kohdat joissa käyttäjä aloittaa BluexDEV-kirjautumisen (nappi, linkki, valikko, kirjautumissivu, kutsukortti, desktop/natiivi-ikkuna): `grep -rniE "BluexDEV-tunnuks|BluexDEV-tili|auth\.selaa|selaa\.fi-tunnuks|sso_login|/auth/login|sso/init|Kirjaudu" <projekti> --include=...` (älä unohda `views/`, `templates/`, `ui/`, `client/`, `src/` ja käännökset). Listaa ne ennen muutosta.
-2. Korvaa jokainen kohta viralliseksi napiksi (lähde: `https://auth.selaa.fi/brand/README.md` ja `https://auth.selaa.fi/brand/bluexdev-login.css`, kopio auth-selaa-fi-repossa `brand/`):
-   ```html
-   <link rel="stylesheet" href="https://auth.selaa.fi/brand/bluexdev-login.css">
-   <a class="bx-login bx-login--lg" href="/auth/login">Kirjaudu BluexDEV-tilillä</a>
-   ```
-   - Teksti kielen mukaan EXAKTISTI: fi `Kirjaudu BluexDEV-tilillä`, sv `Logga in med BluexDEV-konto`, en `Sign in with BluexDEV`, et `Logi sisse BluexDEV-kontoga`. Ei emojeja eikä omia tyylejä. Suomen lippu napin vasemmalla puolella tulee CSS:stä automaattisesti (vakio-osa ja brändin ydin, älä poista).
-   - Koko: `bx-login--sm` 32 px, oletus 40 px, `--lg` 48 px (kosketuslaite), `--xl` 56 px. Jos vieressä on muita kirjautumisnappeja (Google/Facebook/Apple tms.), käytä SAMAA korkeutta kaikilla.
-   - Tumma tausta: lisää `bx-login--dark` tai `bx-login--auto`. Vain tunnus: `bx-login--icon` + `aria-label` + `title`. Täysi leveys: `bx-login--block`.
-   - Desktop/natiivi (Electron, Tauri, Qt, Unity, PyQt) jotka eivät lataa verkkotyylejä: kopioi `bluexdev-login.css` sellaisenaan sovellukseen (versiorivi ennallaan) tai käytä `bluexdev-mark.svg` + samat mitat (README). Uuden kielen teksti lisätään README:hen, ei keksitä itse.
-3. Tarkista 320–440 px leveydellä (ei sivuttaisvieritystä) ja tumma/vaalea tausta.
-4. Kirjautumiskortissa/sivulla ei saa olla muita BluexDEV-kirjautumisen aloituskohtia kuin `bx-login`-nappi. Omia rekisteröintilomakkeita ei saa rakentaa: rekisteröinti tapahtuu auth.selaa.fi:ssä (nappi vie sinne).
-5. Tarkistus: `grep -rn "bx-login" <projekti>` löytää jokaisen kirjautumiskohdan; vanhoja nappeja ei jää.
-6. Commit omaan repoon. Tuotantoon vienti sovelluksen normaalilla tavalla (`bt-remote deploy ...`) ja Juhan luvalla kuten muukin tuotanto.
-7. **KERRO auth-selaa-fi-sessiolle että muutettu** (`ListAgents` → nimi alkaa `auth-selaa-fi-` → `SendMessage`): projekti, muutetut tiedostot, napin koko(koot), onko tuotannossa. Ilman tätä ilmoitusta projektia ei merkitä valmiiksi (`reports/sso-button-rollout-2026-11-10.md`).
-8. Kun valmis ja ilmoitettu: korvaa tämä koko osio tällä pysyvällä säännöllä: "**Kirjautumisnappi:** BluexDEV-kirjautuminen aloitetaan AINA virallisella `bx-login`-napilla (`https://auth.selaa.fi/brand/README.md`), ei omilla napeilla tai emojeilla. Pieni Suomen lippu on napin vakio-osa. Uusi projekti: katso INTEGRATION_GUIDE.md kohta 0.36."
-
-### Jos kohtaat epäselvyyden
-Älä keksi omaa tapaa. Kysy auth-selaa-fi-sessiolta (`SendMessage`) tai Juhalta.
-
-**Tämän projektin kohdat (pikakartoitus 2026-11-10, ei välttämättä kaikki):** `bluexdev_sso.py` (PyQt): natiivi: README:n mitat.
-
+## Kirjautumisnappi
+Nimi on LoginFI. Natiivi nappi `LoginFIButton` (ai_voice_app.py, QPainter, bluexdev-login.css v4 -ulkoasu: sininen kapseli, lukko + Suomen lipun risti, Login+FI, 48 px/370 px); ei QtSvg-riippuvuutta. Ei omia nappeja; käyttäjälle näkyvät tekstit "LoginFI" (BluexDEV vain yrityksen nimi). Ei verkkokutsuja napista; Louhi-säännöt ennallaan. Ulkoasun visuaalinen tarkistus Juhan koneella (palvelimella ei PyQt6:ta).
 
 ## PAKOLLINEN: Ajantasainen riippuvuusilmoitus (Juha 2026-11-10) — TEE TÄMÄ ENSIMMÄISENÄ
 
