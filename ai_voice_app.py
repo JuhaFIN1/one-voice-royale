@@ -4969,8 +4969,93 @@ class TitleBar(QWidget):
             self._toggle_max()
 
 
+class LoginFIButton(QPushButton):
+    """Virallinen LoginFI-nappi (natiivi, bluexdev-login.css v4): sininen kapseli,
+    vasemmalla lukko jossa Suomen lipun risti, keskellä Login(FI). Mitat: lg 48 px / 370 px."""
+    _H = 48
+    _W = 370
+
+    def __init__(self, parent=None):
+        super().__init__("", parent)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(self._H)
+        self.setMinimumWidth(1)
+        self.setMaximumWidth(self._W)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName("Kirjaudu LoginFI:llä")
+        self.setToolTip("Kirjaudu LoginFI:llä")
+
+    def sizeHint(self):
+        return QSize(self._W, self._H)
+
+    def paintEvent(self, event):
+        from PyQt6.QtGui import QLinearGradient, QBrush
+        h = float(self.height())
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(0.5, 0.5, self.width() - 1.0, h - 1.0)
+        g = QLinearGradient(0, 0, 0, h)
+        if self.isDown():
+            g.setColorAt(0, QColor("#0A4CB8")); g.setColorAt(1, QColor("#0A4CB8"))
+        else:
+            g.setColorAt(0, QColor("#1F7BFF")); g.setColorAt(1, QColor("#0B57D0"))
+        p.setBrush(QBrush(g))
+        p.setPen(QPen(QColor("#7DB4FF"), 1))
+        p.drawRoundedRect(r, h / 2, h / 2)
+        # lukko (viewBox 48x48 -> 0.72*h)
+        sz = h * 0.72
+        ox, oy = h * 0.3, (h - sz) / 2
+        k = sz / 48.0
+        p.save()
+        p.translate(ox, oy)
+        p.scale(k, k)
+        white = QColor("#FFFFFF")
+        arc = QPainterPath()
+        arc.moveTo(14, 21); arc.lineTo(14, 15)
+        arc.arcTo(QRectF(14, 5, 20, 20), 180, -180)
+        arc.lineTo(34, 21)
+        pen = QPen(white, 4.6); pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen); p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(arc)
+        body = QPainterPath()
+        body.addRoundedRect(QRectF(7, 19, 34, 25), 6.5, 6.5)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(white)
+        p.drawPath(body)
+        p.setClipPath(body)
+        blue = QColor("#0B57D0")
+        p.fillRect(QRectF(7, 28, 34, 6), blue)
+        p.fillRect(QRectF(15, 19, 6.4, 25), blue)
+        p.setClipping(False)
+        navy = QColor("#06255F")
+        p.fillRect(QRectF(22.2, 28.2, 4, 4), navy)
+        p.fillRect(QRectF(22.6, 31.5, 3.2, 7), navy)
+        p.restore()
+        # teksti: Login + FI (vaaleansininen)
+        f = QFont(self.font())
+        f.setFamily("Segoe UI")
+        f.setWeight(QFont.Weight.ExtraBold)
+        f.setPixelSize(max(10, int(h * 0.42 * 1.2)))
+        p.setFont(f)
+        fm = p.fontMetrics()
+        w1 = fm.horizontalAdvance("Login")
+        w2 = fm.horizontalAdvance("FI")
+        left = h * 1.25
+        right = self.width() - h * 0.6
+        x = left + max(0.0, (right - left - (w1 + w2)) / 2)
+        base = (h + fm.ascent() - fm.descent()) / 2
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(QPoint(int(x), int(base)), "Login")
+        p.setPen(QColor("#5CE9FF"))
+        p.drawText(QPoint(int(x + w1), int(base)), "FI")
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor("#8FB2FF"), 2))
+            p.drawRoundedRect(r.adjusted(2, 2, -2, -2), h / 2 - 2, h / 2 - 2)
+        p.end()
+
+
 class BluexAccountDialog(QDialog):
-    """BluexDev (auth.selaa.fi) login / trial / license status.
+    """LoginFI (auth.selaa.fi) login / trial / license status.
 
     Thin view only — all network calls happen on background threads owned by
     the parent App and land back via its queue-drain QTimer; this dialog
@@ -4981,7 +5066,7 @@ class BluexAccountDialog(QDialog):
     def __init__(self, parent_app: "App"):
         super().__init__(parent_app)
         self._app = parent_app
-        self.setWindowTitle("BluexDev-tili")
+        self.setWindowTitle("LoginFI-tili")
         self.setMinimumWidth(380)
         self.setStyleSheet(T(
             "QDialog { background: @BG_DEEP; color: @TEXT; }"
@@ -4992,7 +5077,7 @@ class BluexAccountDialog(QDialog):
         self._status_label.setWordWrap(True)
         self._layout.addWidget(self._status_label)
 
-        self._login_btn = QPushButton("Kirjaudu sisaan")
+        self._login_btn = LoginFIButton()
         self._login_btn.clicked.connect(lambda: self._app._bluex_start_login(self))
         self._layout.addWidget(self._login_btn)
 
@@ -5538,7 +5623,7 @@ class App(QWidget):
             "QMenu::separator { height: 1px; background: @BORDER; margin: 4px 0; }"
         ))
         file_menu.addAction("⚙  Settings", lambda: open_settings_dialog(self))
-        file_menu.addAction("🔑  BluexDev-tili", self._show_bluex_dialog)
+        file_menu.addAction("🔑  LoginFI-tili", self._show_bluex_dialog)
         file_menu.addSeparator()
         file_menu.addAction("ℹ  About One Voice Royale", self._show_app_info)
         file_menu.addSeparator()
@@ -9233,7 +9318,7 @@ class App(QWidget):
         if self._bluex_dialog is not None:
             self._bluex_dialog.refresh()
         if not status.allowed and status.status == "error":
-            self.append_status(f"BluexDev-tilan tarkistus epaonnistui: {status.error}")
+            self.append_status(f"LoginFI-tilan tarkistus epaonnistui: {status.error}")
 
     def _bluex_verify_license_key(self, key: str):
         key = key.strip()
@@ -9278,7 +9363,7 @@ class App(QWidget):
 
     def _bluex_start_login(self, dialog: "BluexAccountDialog"):
         if not BLUEXDEV_APP_SECRET or not BLUEXDEV_API_KEY:
-            self.append_status("BluexDev-kirjautuminen ei ole kaytettavissa (puuttuvat tunnukset).")
+            self.append_status("LoginFI-kirjautuminen ei ole kaytettavissa (puuttuvat tunnukset).")
             return
         if self._bluex_login_flow is not None:
             return  # already in progress
@@ -9311,7 +9396,7 @@ class App(QWidget):
         self.settings.pop("_bluex_access_cache", None)
         save_settings(self.settings)
         self._bluex_recompute_lock()  # a saved license key can still keep access unlocked
-        self.append_status("Kirjauduttu ulos BluexDev-tililta.")
+        self.append_status("Kirjauduttu ulos LoginFI-tililta.")
         dialog.refresh()
 
     def _bluex_require_access(self) -> bool:
