@@ -378,7 +378,7 @@ EDGE_VOICES = {
     "Arabic": "ar-SA-ZariyahNeural",
 }
 
-APP_VERSION = "1.3.121"
+APP_VERSION = "1.3.122"
 GITHUB_REPO = "JuhaFIN1/one-voice-royale"
 
 # =========================
