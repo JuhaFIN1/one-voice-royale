@@ -27,6 +27,20 @@ if exist "%VENV_PYTHON%" (
 echo Using Python: %PYTHON%
 echo.
 
+REM Varmista riippuvuudet build-Pythoniin (puuttuva pyttsx3/soco kaataa exen kaynnistyksessa)
+%PYTHON% -m pip install --disable-pip-version-check -q -r requirements.txt pyinstaller
+if errorlevel 1 (
+    echo *** pip install -r requirements.txt FAILED ***
+    if not defined BT_BUILD pause
+    exit /b 1
+)
+%PYTHON% -c "import PyQt6, requests, dotenv, sounddevice, numpy, scipy, openai, pyttsx3, pyttsx3.drivers.sapi5, comtypes.stream, edge_tts, deep_translator, stftpitchshift, soco, xmltodict, keyboard"
+if errorlevel 1 (
+    echo *** Pakollinen moduuli puuttuu build-Pythonista ***
+    if not defined BT_BUILD pause
+    exit /b 1
+)
+
 %PYTHON% -m PyInstaller ^
     --noconsole ^
     --onedir ^
