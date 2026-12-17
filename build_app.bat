@@ -41,11 +41,19 @@ if errorlevel 1 (
     exit /b 1
 )
 
+%PYTHON% make_version_info.py %VERSION% version_info.txt
+if errorlevel 1 (
+    echo *** version_info.txt FAILED ***
+    if not defined BT_BUILD pause
+    exit /b 1
+)
+
 %PYTHON% -m PyInstaller ^
     --noconsole ^
     --onedir ^
     --name "%NAME%" ^
     --icon "iconimage.ico" ^
+    --version-file "version_info.txt" ^
     --add-data "juhalempiainensoftware.png;." ^
     --add-data "iconimage.ico;." ^
     --hidden-import scipy.signal ^

@@ -57,3 +57,4 @@ certs/
 bluexdev_secrets.py
 bluexdev_secure.bin
 bluexdev_auth.json
+version_info.txt
