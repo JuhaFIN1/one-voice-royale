@@ -175,6 +175,9 @@ Tämä osio on lisätty projektin CLAUDE.md:hen auth-selaa-fi-sessiosta Juhan k�
 
 Epäselvyydessä: kysy auth-selaa-fi-sessiolta (`SendMessage`) tai Juhalta; älä keksi omaa tapaa.
 
+## Telegram ja authin avaimet (Juha 2026-12-17, ehdoton)
+- Sovellus ei lähetä mitään omaan Telegram-bottiin eikä lue `telegram_bot_token`ia (auth ei palauta sitä configissa). Kriittiset virheet ja tietoturva vain `POST /api/v1/logs` (`_bluex_excepthook`). Kehittäjäviesti muuhun kuin tietoturvaan: `POST /api/v1/agent/telegram/send`. Authin hallinnoimia avaimia ei asennuksiin.
+
 ## Louhi-liikennesääntö (Juha 2026-11-30, ehdoton)
 - Kaikki AUTOMAATTISET kutsut Louhelle (auth.selaa.fi, *.selaa.fi, jetteile.com, FTP/SSH/IMAP) max 1/vrk per palvelu; lisenssi-, versio-, tietoturva-/riippuvuushaut max 1/vko. Porrastus: asennuskohtainen pysyvä satunnaisviive 0-6 h (`_bluex_sched.delay` asetuksissa) + jitter, tehtävät peräkkäin 20-60 s välein, ei taustapollausta. Virheessä backoff 6 h -> 24 h (+jitter). Käyttäjän oma toiminto (kirjautuminen, "tarkista uudelleen", lisenssiavain) saa mennä heti. Ei Louhi-testikutsuja eikä curlia; käytä `bt-louhi run -- <komento>`.
 - Toteutus: `ai_voice_app.py` `_bluex_sched_*` (yksi yksilaukauksinen ajastin, ei käynnistyskutsuja). Heartbeat 1/vrk (max(86400, `next_heartbeat_seconds`)); versio, flags, config, ilmoitukset, tiedotteet, piece-sync, access ja lisenssi 1/vko. Access/lisenssi välimuistissa (`_bluex_access_cache`, `_bluex_license_cache`, voimassa 14 vrk) jotta kirjautuminen ei lukitu odottaessa. Arvio ~2 pyyntöä/vrk/asennus (ennen ~8 käynnistyksessä + 3/vrk).
