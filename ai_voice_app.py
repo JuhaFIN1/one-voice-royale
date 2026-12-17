@@ -13,6 +13,34 @@ import sys
 import tempfile
 import zipfile
 
+# Buildin savutesti: build_app.bat kaynnistaa valmiin exen OVR_SMOKE_TEST-ymparistomuuttujalla.
+# Tuodaan kaynnistyksen kriittiset moduulit, kirjoitetaan tulos tiedostoon ja lopetetaan
+# (ei Qt-ikkunaa, ei PyInstallerin virhedialogia joka jumittaisi piilotetun buildin).
+if os.environ.get("OVR_SMOKE_TEST"):
+    _smoke_out = os.environ.get("OVR_SMOKE_OUT") or os.path.join(tempfile.gettempdir(), "ovr_smoke.txt")
+    _smoke_rc = 0
+    import traceback as _tb
+    try:
+        for _m in ("requests", "edge_tts", "numpy", "pyttsx3", "soco", "sounddevice", "dotenv",
+                   "openai", "scipy.signal", "deep_translator", "stftpitchshift",
+                   "PyQt6.QtCore", "PyQt6.QtGui", "PyQt6.QtWidgets",
+                   "bluexdev_agent", "bluexdev_config", "bluexdev_license",
+                   "bluexdev_pieces", "bluexdev_sso"):
+            importlib.import_module(_m)
+        if sys.platform == "win32":
+            for _m in ("keyboard", "pyttsx3.drivers.sapi5", "faster_whisper"):
+                importlib.import_module(_m)
+        _smoke_msg = "SMOKE OK\n"
+    except BaseException:
+        _smoke_rc = 1
+        _smoke_msg = "SMOKE FAIL\n" + _tb.format_exc()
+    try:
+        with open(_smoke_out, "w", encoding="utf-8") as _f:
+            _f.write(_smoke_msg)
+    except Exception:
+        pass
+    os._exit(_smoke_rc)
+
 REQUIRED = {
     "PyQt6": "PyQt6",
     "requests": "requests",
@@ -378,7 +406,7 @@ EDGE_VOICES = {
     "Arabic": "ar-SA-ZariyahNeural",
 }
 
-APP_VERSION = "1.3.123"
+APP_VERSION = "1.3.124"
 GITHUB_REPO = "JuhaFIN1/one-voice-royale"
 
 # =========================

@@ -8,7 +8,7 @@ REM ============================================================
 set NAME=One Voice Royale
 set SCRIPT=ai_voice_app.py
 set VENV_PYTHON=.venv\Scripts\python.exe
-set VERSION=1.3.123
+set VERSION=1.3.124
 set ISCC="C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 set INNO_INSTALLER_URL=https://files.jrsoftware.org/is/6/innosetup-6.3.3.exe
 set INNO_TEMP=%TEMP%\innosetup_installer.exe
@@ -54,6 +54,8 @@ if errorlevel 1 (
     --name "%NAME%" ^
     --icon "iconimage.ico" ^
     --version-file "version_info.txt" ^
+    --runtime-hook "rthook_no_simplejson.py" ^
+    --exclude-module simplejson ^
     --add-data "juhalempiainensoftware.png;." ^
     --add-data "iconimage.ico;." ^
     --hidden-import scipy.signal ^
@@ -82,6 +84,27 @@ if errorlevel 1 (
 
 echo.
 echo PyInstaller build complete.
+
+REM Savutesti: kaynnista valmis exe testitilassa (tuo kriittiset moduulit ja lopettaa).
+REM Estaa julkaisemasta exea, joka kaatuu kaynnistyksessa.
+echo Smoke test: dist\%NAME%\%NAME%.exe
+if exist "%TEMP%\ovr_smoke.txt" del "%TEMP%\ovr_smoke.txt"
+set OVR_SMOKE_TEST=1
+set OVR_SMOKE_OUT=%TEMP%\ovr_smoke.txt
+powershell -NoProfile -Command "$p = Start-Process -FilePath 'dist\%NAME%\%NAME%.exe' -PassThru -WindowStyle Hidden; $null = $p.Handle; if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; exit 2 }; exit $p.ExitCode"
+set SMOKE_RC=%errorlevel%
+set OVR_SMOKE_TEST=
+set OVR_SMOKE_OUT=
+if exist "%TEMP%\ovr_smoke.txt" (
+    type "%TEMP%\ovr_smoke.txt"
+    del "%TEMP%\ovr_smoke.txt"
+)
+if not "%SMOKE_RC%"=="0" (
+    echo *** Smoke test FAILED: exe ei kaynnisty ^(rc=%SMOKE_RC%^) ***
+    if not defined BT_BUILD pause
+    exit /b 1
+)
+echo Smoke test OK.
 
 REM ============================================================
 echo.
