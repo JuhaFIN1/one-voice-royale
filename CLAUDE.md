@@ -74,6 +74,7 @@ build_app.bat                   # PyInstaller + Inno Setup + signing → install
 - Julkaisu molemmille: `bt-remote run ship-one-voice-royale --all` (build+install Win ja Mac rinnakkain kun molemmat online, muuten se puoli joka on online). Erikseen: `build-/install-one-voice-royale` (Win, juhapp25), `build-/install-/ship-one-voice-royale-mac` (macbook, DMG -> /Applications, vanha talteen). Kestot n. Win build 4 min + install 45 s, Mac build 2 min + install 22 s; aja taustalle lokiin.
 - Mac-asennuksen jälkeen sovellus ei välttämättä jää käyntiin (ad-hoc-allekirjoitus): Juha avaa kerran käsin ja hyväksyy luvat.
 - Versio KOLMEEN paikkaan: `ai_voice_app.py` APP_VERSION, `installer.iss` (AppVersion + OutputBaseFilename), `build_app.bat` VERSION.
+- **Windows-buildin suojat (`build_app.bat`), älä poista:** asentaa `requirements.txt`:n build-Pythoniin ja tarkistaa pakolliset importit; savutesti käynnistää valmiin exen `OVR_SMOKE_TEST=1`-tilassa (lohko `ai_voice_app.py`:n alussa) ja pysäyttää buildin ennen asenninta, jos import kaatuu. Uusi ylätason import -> lisää savutestin listaan (ja requirements-tarkistukseen). `rthook_no_simplejson.py` + `--exclude-module simplejson`: vajaa simplejson kaatoi `requests`in exessä (v1.3.123). Savutesti ei kata Qt-käynnistystä: Juha kokeilee.
 - Kysy aina ennen julkaisua ("Julkaisenko?"), kerää korjaukset (muisti feedback_release_pace).
 - Allekirjoitusvarmenne ja sen salasana eivät koskaan githubiin (ks. docs).
 
