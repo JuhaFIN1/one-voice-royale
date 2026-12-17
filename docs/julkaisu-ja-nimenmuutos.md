@@ -1,6 +1,6 @@
 # Julkaisu, versiot ja nimenmuutos
 
-Huom: globaali sääntö 2026-12-16: build-tuloksia EI viedä CT 117:n levylle (`/srv/builds`); tulokset jäävät koneelle ja julkaistaan koneelta GitHub-releaseksi. Alla olevat `/srv/builds`-polut ovat siirtymävaiheen tietoa.
+Huom: globaali sääntö 2026-12-16: build-tuloksia EI viedä CT 117:n levylle (`/srv/builds`); tulokset jäävät koneelle ja julkaistaan koneelta GitHub-releaseksi. Alla olevat `/srv/builds`-polut ovat vanhentuneita (v1.3.121:stä alkaen tulos GitHub-releaseen). Ajokomennot: CLAUDE.md kohta Julkaisu.
 
 ## Nimenmuutos: Voice Royale → One Voice Royale (v1.3.92)
 

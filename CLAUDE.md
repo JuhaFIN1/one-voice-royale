@@ -70,7 +70,9 @@ build_app.bat                   # PyInstaller + Inno Setup + signing → install
 `VoiceEffectProcessor.set_monitor(device, enabled)` käynnistää/pysäyttää erillisen `_monitor_stream` OutputStream-virran. Prosessori kirjoittaa käsitellyn audion sekä FX-outputtiin (VB-Cable) että monitor-outputtiin (kuulokkeet) kun `_hear_myself=True`. Asetetaan myös `start()`:ssa jos `_monitor_device` on asetettu.
 
 ## Julkaisu (tarkemmin `docs/julkaisu-ja-nimenmuutos.md`)
-- EI GitHub Actions -buildeja; älä pushaa `v*`-tagia (`release.yml` vanhentunut). Buildit Juhan koneilla `bt-remote run build-one-voice-royale` / `build-one-voice-royale-mac`; build-tulokset eivät CT 117:n levylle.
+- EI GitHub Actions -buildeja; älä pushaa `v*`-tagia (`release.yml` vanhentunut). Build-tulokset eivät CT 117:n levylle: build-työt julkaisevat asentimen koneelta projektin GitHub-releaseen ja install-työt hakevat sen sieltä.
+- Julkaisu molemmille: `bt-remote run ship-one-voice-royale --all` (build+install Win ja Mac rinnakkain kun molemmat online, muuten se puoli joka on online). Erikseen: `build-/install-one-voice-royale` (Win, juhapp25), `build-/install-/ship-one-voice-royale-mac` (macbook, DMG -> /Applications, vanha talteen). Kestot n. Win build 4 min + install 45 s, Mac build 2 min + install 22 s; aja taustalle lokiin.
+- Mac-asennuksen jälkeen sovellus ei välttämättä jää käyntiin (ad-hoc-allekirjoitus): Juha avaa kerran käsin ja hyväksyy luvat.
 - Versio KOLMEEN paikkaan: `ai_voice_app.py` APP_VERSION, `installer.iss` (AppVersion + OutputBaseFilename), `build_app.bat` VERSION.
 - Kysy aina ennen julkaisua ("Julkaisenko?"), kerää korjaukset (muisti feedback_release_pace).
 - Allekirjoitusvarmenne ja sen salasana eivät koskaan githubiin (ks. docs).
