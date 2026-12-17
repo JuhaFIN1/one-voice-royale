@@ -35,50 +35,13 @@ build_app.bat                   # PyInstaller + Inno Setup + signing → install
 - `SetupWizard` — 4-vaiheinen: Welcome / API key / Enter key / VB-Cable / Devices
 - `open_settings_dialog()` — 6-välilehtinen asetusikkuna (Käännös, Wake Word, Kielet, Pikavalinnat, Stream Deck, Asennukset)
 
-## Stream Deck HTTP API (ai_voice_app.py — sessio 8)
+## Aiheet (`docs/`, lue tarvittaessa)
+- `docs/stream-deck.md`: Stream Deck HTTP API (port 17842, endpointit, action-nimet, thread-safety `queue.Queue`, CORS) ja plugin (manifest, CategoryIcon, asennus).
+- `docs/julkaisu-ja-nimenmuutos.md`: julkaisuprosessi, versio kolmeen paikkaan, bt-remote build/install -työt, code signing, Voice Royale -> One Voice Royale -migraatio.
+- `docs/auth-selaa-fi.md`: riippuvuusilmoitus (kesken), Telegram/authin avaimet, Louhi-liikennesääntö, pollausväli.
+- `docs/arkisto-ennen-jakoa/`: vanha CLAUDE.md sellaisenaan.
 
-`StreamDeckHttpServer` käynnistyy aina appin mukana, **port 17842**.
-
-| Endpoint | Kuvaus |
-|---|---|
-| `GET /health` | `{"ok": true}` |
-| `GET /state` | JSON: recording, listening, language, fx_preset, tts_backend, soundboard_page, soundboard_pages[].slots[].{name,has_file,has_image,image_path} |
-| `GET /actions` | Lista kaikista toiminnoista |
-| `POST /action/{name}` | Suorita toiminto (no body, no Content-Type) |
-| `GET /soundboard/image/{page}/{slot}` | `{"image": "data:image/png;base64,..."}` tai `{"image": null}` |
-
-**Thread-safety — kriittinen:** `QTimer.singleShot(0, cb)` bg-threadista EI toimi PyQt6:ssa. Käytä `queue.Queue`:
-
-```python
-self._sd_action_queue = queue.Queue()
-self._sd_action_timer = QTimer(self)           # 50ms — nopea nappivaste
-self._sd_action_timer.timeout.connect(self._drain_sd_action_queue)
-self._sd_action_timer.start(50)
-self._sd_state_timer = QTimer(self)            # 1500ms — tila-pollaus
-self._sd_state_timer.timeout.connect(self._refresh_sd_state)
-self._sd_state_timer.start(1500)
-```
-
-`do_POST` laittaa action-nimen jonoon; `_drain_sd_action_queue()` kutsuu `_handle_sd_action_impl()` pääthreadissa.
-
-**CORS:** POST ilman bodya/Content-Typea = simple request, ei OPTIONS-preflight. Älä lisää headereita fetchiin.
-
-## Stream Deck Plugin (streamdeck-plugin/)
-
-`streamdeck-plugin/com.onevoiceroyale.sdPlugin/` — virallinen Elgato-plugin.
-
-- `manifest.json` — v1.2.7, **`CategoryIcon` vaaditaan SD 7.x:ssä** (puuttuva → "unable to install")
-- `plugin.html` — HTML-pohjainen plugin (native WebSocket + fetch, ei Node.js); `CodePath: "plugin.html"`
-- `propertyinspector/soundboard.html` — SD WebSocket API: `getSettings`/`setSettings`/`didReceiveSettings`, lataa nimimuuttujat `/state`-endpointista
-- `propertyinspector/lang.html`, `propertyinspector/fx.html` — vastaavat
-- `icons/plugin.png` (72×72), `icons/plugin@2x.png` (144×144)
-- `build-plugin.bat` — pakkaa `.streamDeckPlugin`-tiedostoksi
-
-**Asennus (manuaalinen):** pura zip → `%APPDATA%\Elgato\StreamDeck\Plugins\com.onevoiceroyale.sdPlugin\`
-
-**Action-nimet** (POST /action/{name}):
-`record_toggle`, `wake_listen_toggle`, `speak`, `stop_recording`, `settings`, `tts_toggle`,
-`sb_page_next`, `sb_page_prev`, `lang_{language}`, `fx_{preset}`, `soundboard_{page}_{slot}`
+**Stream Deck, lyhyesti:** `QTimer.singleShot(0, cb)` bg-threadista EI toimi PyQt6:ssa: käytä `queue.Queue` + QTimer-drain. Fetch POST ilman bodya/headereita (ei preflightia).
 
 ## Kriittiset säännöt
 
@@ -106,32 +69,11 @@ self._sd_state_timer.start(1500)
 
 `VoiceEffectProcessor.set_monitor(device, enabled)` käynnistää/pysäyttää erillisen `_monitor_stream` OutputStream-virran. Prosessori kirjoittaa käsitellyn audion sekä FX-outputtiin (VB-Cable) että monitor-outputtiin (kuulokkeet) kun `_hear_myself=True`. Asetetaan myös `start()`:ssa jos `_monitor_device` on asetettu.
 
-## Code Signing
-
-Self-signed cert kehityskäyttöön (ei luotettu SmartScreenissä).
-
-- Paikallinen build: `build_app.bat` lukee `.env`:stä `SIGN_CERT_PATH` + `SIGN_CERT_PASSWORD`, ajaa signtool automaattisesti
-- CI/GitHub Actions: secretit `SIGN_CERT_BASE64` + `SIGN_CERT_PASSWORD` GitHubin Settings → Secrets → Actions
-- **Ei koskaan githubiin:** `.env`, `certs/`, `*.pfx`
-
-## Nimenmuutos: Voice Royale → One Voice Royale (v1.3.92)
-
-Sovellus nimettiin uudelleen "Voice Royale" → "One Voice Royale" (repo: `voice-royale` → `one-voice-royale`). Jo asennetuille käyttäjille päivitys hoitaa migraation automaattisesti:
-
-- `get_base_path()` kopioi `%APPDATA%\Voice Royale` → `%APPDATA%\One Voice Royale` ensimmäisellä käynnistyksellä jos uutta kansiota ei vielä ole
-- `_get_autostart_state()` migroi vanhan `Voice Royale`-nimisen autostart-rekisteriavaimen uudeksi `One Voice Royale`-avaimeksi lukuhetkellä
-- `installer.iss`: `[InstallDelete]` siivoaa vanhan `Voice Royale.exe`:n, `AppId`-GUID pysyy samana jotta Inno Setup tunnistaa päivityksen (ei uutta rinnakkaista asennusta)
-- Fedora RPM: `one-voice-royale.spec` sisältää `Obsoletes`/`Provides voice-royale` jotta `dnf` päivittää paikalleen
-
-## Releases
-
-**GitHub Actionsissa EI ajeta buildeja (Juha 2026-11-30).** Buildit ja julkaisupaketit tehdään Juhan omalla koneella, Windowsilla tai Macilla; älä pushaa `v*`-tagia (se käynnistäisi `.github/workflows/release.yml`:n) äläkä ehdota Actions-buildia.
-- Windows: PyInstaller → Inno Setup → signtool (`build_app.bat`) → `installer_output\`
-- macOS: PyInstaller → DMG → ad-hoc sign (Macilla)
-- Palvelimelta: `bt-remote run build-one-voice-royale juhapp25` (Windows, tulos `/srv/builds/one-voice-royale/build/`), `bt-remote run install-one-voice-royale juhapp25` (hiljainen asennus; asentuu vanhaan kansioon `C:\Program Files (x86)\AI Voice Router\`), `bt-remote run build-one-voice-royale-mac macbook` (`tools/build_macos.sh`, arm64-DMG, tulos `/srv/builds/one-voice-royale-mac/build/`; kone annettava). Intel-DMG puuttuu. Pitkä ajo: ohjaa lokiin taustalle (foreground-raja 600 s). Manifestit hallitsee bluexdev-term-sessio.
-- Julkaisussa päivitä versio KOLMEEN paikkaan käsin: `ai_voice_app.py` APP_VERSION, `installer.iss` (AppVersion + OutputBaseFilename), `build_app.bat` VERSION. `build_app.bat` ei pysähdy (`pause`) kun `BT_BUILD` on asetettu.
-- Lähde haetaan palvelimen työkansiosta (ei gitistä), joten gitignorettu `bluexdev_secrets.py` tulee mukaan (SSO toimii; todettu 2026-11-30). Windows-asennin on allekirjoittamaton (varmenne ei ole koneella), Mac ad-hoc.
-- `release.yml` on vanhentunut, ei käytössä.
+## Julkaisu (tarkemmin `docs/julkaisu-ja-nimenmuutos.md`)
+- EI GitHub Actions -buildeja; älä pushaa `v*`-tagia (`release.yml` vanhentunut). Buildit Juhan koneilla `bt-remote run build-one-voice-royale` / `build-one-voice-royale-mac`; build-tulokset eivät CT 117:n levylle.
+- Versio KOLMEEN paikkaan: `ai_voice_app.py` APP_VERSION, `installer.iss` (AppVersion + OutputBaseFilename), `build_app.bat` VERSION.
+- Kysy aina ennen julkaisua ("Julkaisenko?"), kerää korjaukset (muisti feedback_release_pace).
+- Allekirjoitusvarmenne ja sen salasana eivät koskaan githubiin (ks. docs).
 
 ## Palvelin ja työpaikka
 - Projekti on palvelimella `/srv/BluexDEV/one-voice-royale` (BluexDEV-kontti, Debian), GitHub `JuhaFIN1/one-voice-royale` (`main`). Käytä yhdestä paikasta kerrallaan; tarkista `git status` ja `bt-sessions` ennen isoja muutoksia. Lopettaessa commit (push vain luvalla).
@@ -145,42 +87,14 @@ Sovellus nimettiin uudelleen "Voice Royale" → "One Voice Royale" (repo: `voice
 - GitHub-salaisuudet release.yml:ssä: `BLUEXDEV_API_KEY`, `BLUEXDEV_APP_SECRET`, `SIGN_CERT_BASE64`, `SIGN_CERT_PASSWORD` (asetetaan GitHubissa, ei repossa).
 
 ## TEHTÄVÄT
+- Riippuvuusilmoitus auth.selaa.fi:lle (PAKOLLINEN, kesken): ohje `docs/auth-selaa-fi.md`.
 - Siirrä paikallisten salaisuustiedostojen arvot holviin Juhan kanssa (tunnus-/ympäristötiedostot, auth-tiedot, allekirjoitusvarmenteen salasana); ratkaise ensin varmennetiedoston sijainti (nyt vain `certs/`, ei varmuuskopiota).
 - Päätös Juhalle: poistetaanko valmiit buildit `installer_output` (501 Mt) ja `dist-linux` (111 Mt) palvelimen HDD:ltä vai säilytetäänkö ne.
 - v1.3.119:n RodeCaster-palautus on yhä vahvistamatta laitteella (muisti).
 
-## Raskaat buildit Juhan koneella (pakollinen)
-- Raskasta buildia (npm run build, vite, cargo/tauri, gradle, docker) EI ajeta palvelimella. Aja itse: `bt-remote run build-<projekti>` (Win11 ensin, Mac varalla; loki livenä; tulos `/srv/builds/<projekti>/build`). Sama kuin deploy: Juha odottaa että osaat käyttää tätä itse.
-- Jos projektille ei ole manifestia (`bt-build-manifest --list`): `SendMessage` bluexdev-term-sessiolle (nimi `ListAgents`:sta): "lisää build <projekti>: kansio .., tulos-hakemisto .., komennot ..". Älä muokkaa bluexdev-termin `builds/`-kansiota äläkä aja kahta buildia yhtä aikaa.
-- Ohje: `/srv/BluexDEV/bluexdev-term/builds/README.md`. Koneet: `bt-remote targets`. Jos kaikki koneet offline: kerro Juhalle, älä buildaa palvelimella.
-
-
 ## Kirjautumisnappi
 Nimi on LoginFI. Natiivi nappi `LoginFIButton` (ai_voice_app.py, QPainter, bluexdev-login.css v4 -ulkoasu: sininen kapseli, lukko + Suomen lipun risti, Login+FI, 48 px/370 px); ei QtSvg-riippuvuutta. Ei omia nappeja; käyttäjälle näkyvät tekstit "LoginFI" (BluexDEV vain yrityksen nimi). Ei verkkokutsuja napista; Louhi-säännöt ennallaan. Ulkoasun visuaalinen tarkistus Juhan koneella (palvelimella ei PyQt6:ta).
 
-## PAKOLLINEN: Ajantasainen riippuvuusilmoitus (Juha 2026-11-10) — TEE TÄMÄ ENSIMMÄISENÄ
-
-Tämä osio on lisätty projektin CLAUDE.md:hen auth-selaa-fi-sessiosta Juhan käskystä. **Kun luet tämän, tämän tekeminen on SESSION ENSIMMÄINEN TEHTÄVÄ (kirjautumisnapin jälkeen tai sen kanssa), ellei Juha erikseen sano toisin tässä ikkunassa.** Se ei ole ehdotus.
-
-**Miksi:** auth.selaa.fi:n dashboardin tietoturvaluvut (kriittisiä ja tärkeitä löydöksiä) perustuvat sovellusten omaan ilmoitukseen siitä mitä ne käyttävät. Suurin osa ilmoituksista on 24.10.2026 tehtyjä eli vanhoja: osa löydöksistä on jo korjattu sovelluksissa mutta näkyy yhä, ja uudet puutteet jäävät huomaamatta. Tämä on tärkein asia mitä auth-selaa-fi (pieces ja tietoturva) huoltaa ja tarkistaa KERRAN VIIKOSSA.
-
-### Tee näin
-1. Selvitä projektin NYKYISET versiot: `composer.lock`, `package-lock.json`, `Cargo.lock`, `requirements*.txt`/`poetry.lock`, `go.mod`, ajoympäristö (PHP, Node, Python, Go, Debian jne.) ja palvelinohjelmat.
-2. Katso mitä auth.selaa.fi tietää projektista: `GET /api/v1/agent/dependencies` (X-API-Key, vain luku) tai pyydä auth-selaa-fi-sessiolta projektin löydöslista. Päivitä haavoittuvat paketit kun mahdollista; KRIITTISET aina ensin (tarkista että sovellus toimii päivityksen jälkeen).
-3. Ilmoita KAIKKI nykyiset versiot uudelleen: `PUT /api/v1/agent/dependencies` (X-API-Key, max 500 riviä/kutsu) tai deployaa lukitustiedosto `deploy-file`/`deploy-package`-reitillä (auth lukee sen). Tarkka ohje, sallitut `ecosystem`-arvot ja esimerkki: INTEGRATION_GUIDE.md kohta 0.23 (auth-selaa-fi-repo). Vain TARKAT versiot (ei haarukoita kuten `^12.0`).
-4. Ilmoita jatkossa AINA kun riippuvuus muuttuu (deployn yhteydessä) ja tarkista vähintään KERRAN VIIKOSSA (päivitykset + uusi ilmoitus).
-5. ASENNETTU sovellus (työpöytä, mobiili, laitteessa pyörivä; ei aina päällä): ilmoitus tehdään silti, kun sovellus rakennetaan tai julkaistaan (lukitustiedosto mukana); heartbeat ei ole vaatimus.
-6. **KERRO auth-selaa-fi-sessiolle** (`ListAgents` -> nimi alkaa `auth-selaa-fi-` -> `SendMessage`): projekti, montako riippuvuutta ilmoitettu, mitkä kriittiset korjattu ja mitkä jäljellä. Ilman tätä ilmoitusta projektia ei merkitä valmiiksi (`reports/deps-refresh-rollout-2026-11-10.md`).
-7. Kun valmis ja ilmoitettu: korvaa tämä osio pysyvällä rivillä: "**Riippuvuudet:** ilmoita auth.selaa.fi:lle aina kun riippuvuus muuttuu ja tarkista viikoittain (INTEGRATION_GUIDE.md 0.23)."
-
-Epäselvyydessä: kysy auth-selaa-fi-sessiolta (`SendMessage`) tai Juhalta; älä keksi omaa tapaa.
-
-## Telegram ja authin avaimet (Juha 2026-12-17, ehdoton)
-- Sovellus ei lähetä mitään omaan Telegram-bottiin eikä lue `telegram_bot_token`ia (auth ei palauta sitä configissa). Kriittiset virheet ja tietoturva vain `POST /api/v1/logs` (`_bluex_excepthook`). Kehittäjäviesti muuhun kuin tietoturvaan: `POST /api/v1/agent/telegram/send`. Authin hallinnoimia avaimia ei asennuksiin.
-
-## Louhi-liikennesääntö (Juha 2026-11-30, ehdoton)
-- Kaikki AUTOMAATTISET kutsut Louhelle (auth.selaa.fi, *.selaa.fi, jetteile.com, FTP/SSH/IMAP) max 1/vrk per palvelu; lisenssi-, versio-, tietoturva-/riippuvuushaut max 1/vko. Porrastus: asennuskohtainen pysyvä satunnaisviive 0-6 h (`_bluex_sched.delay` asetuksissa) + jitter, tehtävät peräkkäin 20-60 s välein, ei taustapollausta. Virheessä backoff 6 h -> 24 h (+jitter). Käyttäjän oma toiminto (kirjautuminen, "tarkista uudelleen", lisenssiavain) saa mennä heti. Ei Louhi-testikutsuja eikä curlia; käytä `bt-louhi run -- <komento>`.
-- Toteutus: `ai_voice_app.py` `_bluex_sched_*` (yksi yksilaukauksinen ajastin, ei käynnistyskutsuja). Heartbeat 1/vrk (max(86400, `next_heartbeat_seconds`)); versio, flags, config, ilmoitukset, tiedotteet, piece-sync, access ja lisenssi 1/vko. Access/lisenssi välimuistissa (`_bluex_access_cache`, `_bluex_license_cache`, voimassa 14 vrk) jotta kirjautuminen ei lukitu odottaessa. Arvio ~2 pyyntöä/vrk/asennus (ennen ~8 käynnistyksessä + 3/vrk).
-
-## Pollausväli (auth.selaa.fi, 2026-11-29)
-- **Kova sääntö:** ei-reaaliaikainen sovellus kutsuu auth.selaa.fi:ta max ~3 kertaa/vrk. Väliä EI kovakoodata: heartbeat käynnistyksessä, sitten ajastus vastauksen `next_heartbeat_seconds`-kentällä (min 30 s, oletus 28800 s). Komentoja haetaan vain kun heartbeat kertoo `pending_commands` (`commands_poll_seconds` vastaavasti). Ei jaksollisia QTimer-pollauksia. Reaaliaikainen väli: kysy auth-selaa-fi-sessiolta (INTEGRATION_GUIDE.md 0.46). Toteutus: `_bluex_send_heartbeat` -> jono `hb_next` -> yksilaukauksinen `_bluex_heartbeat_timer` (v1.3.120).
+## auth.selaa.fi ja Louhi (tarkemmin `docs/auth-selaa-fi.md`)
+- Ei omaa Telegram-lähetystä; kriittiset virheet/tietoturva vain `POST /api/v1/logs`.
+- Automaattiset Louhi-kutsut max 1/vrk per palvelu, versio/lisenssi/tietoturva max 1/vko, porrastus `_bluex_sched_*`, ei taustapollausta, ei Louhi-testikutsuja (käytä `bt-louhi run --`).
